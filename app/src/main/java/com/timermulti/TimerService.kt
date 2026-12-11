@@ -24,6 +24,7 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
 
@@ -35,6 +36,7 @@ class TimerService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
     private var ringing = false
+    private var flip = false
     private var lastIconText = ""
     private var lastIcon: IconCompat? = null
 
@@ -129,8 +131,8 @@ class TimerService : Service() {
             .build()
 
     /**
-     * Ikon status bar berupa teks sisa waktu (mis. "22j", "5m", "40d"), digambar sebagai bitmap
-     * sehingga sisa waktu terlihat di status bar tanpa menarik bar notifikasi.
+     * Ikon status bar berupa teks sisa waktu (mis. "22j", "5m", "40d"), dipakai di HP yang
+     * belum mendukung chip bawaan Android 16.
      */
     private fun textIcon(text: String): IconCompat {
         if (text == lastIconText) lastIcon?.let { return it }
@@ -153,38 +155,66 @@ class TimerService : Service() {
         return icon
     }
 
+    private fun customView(time: String, sub: String, running: Boolean, id: Long): RemoteViews {
+        val rv = RemoteViews(packageName, R.layout.notif_timer)
+        rv.setTextViewText(R.id.nt_time, time)
+        rv.setTextViewText(R.id.nt_sub, sub)
+        rv.setImageViewResource(R.id.nt_toggle, if (running) R.drawable.ic_pause else R.drawable.ic_play)
+        rv.setOnClickPendingIntent(R.id.nt_cancel, svc(ACTION_CANCEL, id))
+        rv.setOnClickPendingIntent(R.id.nt_toggle, svc(if (running) ACTION_PAUSE else ACTION_RESUME, id))
+        return rv
+    }
+
     private fun runNotification(active: List<TimerItem>, now: Long): Notification {
         val running = active.filter { it.state == TState.RUNNING }
         val primary = running.minByOrNull { it.endAt } ?: active.first()
         val rem = primary.remaining(now)
         val isRunning = primary.state == TState.RUNNING
-
-        val icon = if (isRunning) {
-            textIcon(fmtShort(rem).replace(" ", ""))
-        } else {
-            IconCompat.createWithResource(this, R.drawable.ic_hourglass_a)
+        val sdk = Build.VERSION.SDK_INT
+        // Android 16+ dengan "Pembaruan langsung" aktif -> pakai chip bawaan sistem
+        val promo = sdk >= 36 && Promo.canPost(this) != false
+        val diag = when {
+            sdk < 36 -> "Android API $sdk · chip belum didukung"
+            promo -> "Android API $sdk · chip aktif"
+            else -> "Android API $sdk · chip nonaktif di pengaturan"
         }
+        val sub = if (active.size > 1) "${active.size} timer aktif · $diag" else diag
+        val statusText = if (isRunning) "Timer berjalan..." else "Timer dijeda"
 
         val b = NotificationCompat.Builder(this, CH_RUN)
-            .setSmallIcon(icon)
             .setContentTitle(fmtClock(rem))
-            .setContentText(if (isRunning) "Timer berjalan..." else "Timer dijeda")
+            .setContentText(statusText)
+            .setSubText(sub)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setContentIntent(openApp())
-            .addAction(0, "Batal", svc(ACTION_CANCEL, primary.id))
-            .addAction(
-                0, if (isRunning) "Jeda" else "Lanjut",
-                svc(if (isRunning) ACTION_PAUSE else ACTION_RESUME, primary.id)
+
+        if (promo) {
+            if (isRunning) flip = !flip
+            b.setSmallIcon(if (isRunning && flip) R.drawable.ic_hourglass_b else R.drawable.ic_hourglass_a)
+                .setColor(0xFFB026FF.toInt())
+                .addAction(0, "Batal", svc(ACTION_CANCEL, primary.id))
+                .addAction(
+                    0, if (isRunning) "Jeda" else "Lanjut",
+                    svc(if (isRunning) ACTION_PAUSE else ACTION_RESUME, primary.id)
+                )
+            b.addExtras(android.os.Bundle().apply {
+                putBoolean("android.requestPromotedOngoing", true)
+                putString("android.shortCriticalText", fmtShort(rem))
+            })
+        } else {
+            // Tampilan mirip aplikasi Jam bawaan: waktu besar + tombol bulat
+            b.setSmallIcon(
+                if (isRunning) textIcon(fmtShort(rem).replace(" ", ""))
+                else IconCompat.createWithResource(this, R.drawable.ic_hourglass_a)
             )
-        if (active.size > 1) b.setSubText("${active.size} timer aktif")
-        // Chip di status bar ("22 j") untuk Android 16+ / ROM yang mendukung
-        b.addExtras(android.os.Bundle().apply {
-            putBoolean("android.requestPromotedOngoing", true)
-            putString("android.shortCriticalText", fmtShort(rem))
-        })
+            val rv = customView(fmtClock(rem), statusText, isRunning, primary.id)
+            b.setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                .setCustomContentView(rv)
+                .setCustomBigContentView(customView(fmtClock(rem), statusText, isRunning, primary.id))
+        }
         return b.build()
     }
 

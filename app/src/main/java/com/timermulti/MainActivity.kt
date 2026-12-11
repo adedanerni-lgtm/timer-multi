@@ -1,0 +1,435 @@
+package com.timermulti
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import java.util.Calendar
+
+val Blue = Color(0xFF3478F6)
+val CardBg = Color(0xFF1C1C1E)
+val Dim = Color(0xFF55555A)
+val Gray = Color(0xFF9A9AA0)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        TimerStore.init(this)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+        TimerStore.poke()
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(primary = Blue, background = Color.Black, surface = CardBg)
+            ) { App() }
+        }
+    }
+}
+
+@Composable
+fun App() {
+    val timers by TimerStore.timers.collectAsState()
+    val presets by TimerStore.presets.collectAsState()
+    val settings by TimerStore.settings.collectAsState()
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(200)
+        }
+    }
+
+    var mode by remember { mutableIntStateOf(0) } // 0 = durasi, 1 = sampai jam
+    var h by remember { mutableIntStateOf(0) }
+    var m by remember { mutableIntStateOf(5) }
+    var s by remember { mutableIntStateOf(0) }
+    val plus1h = remember { Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1) } }
+    var ch by remember { mutableIntStateOf(plus1h.get(Calendar.HOUR_OF_DAY)) }
+    var cm by remember { mutableIntStateOf(plus1h.get(Calendar.MINUTE)) }
+    var ver by remember { mutableIntStateOf(0) }
+
+    var menu by remember { mutableStateOf(false) }
+    var editMode by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf(setOf<Long>()) }
+    var showAdd by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+
+    fun startNow() {
+        if (mode == 0) {
+            val total = ((h * 60L + m) * 60 + s) * 1000
+            TimerStore.start(total, "Pengatur Waktu", false)
+        } else {
+            val target = nextOccurrence(ch, cm)
+            TimerStore.start(
+                target - System.currentTimeMillis(),
+                "Sampai %02d.%02d".format(ch, cm), true
+            )
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Pengatur Waktu", color = Color.White, fontSize = 20.sp,
+                        fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f).padding(start = 12.dp)
+                    )
+                    Box {
+                        IconButton(onClick = { menu = true }) {
+                            Icon(Icons.Filled.MoreVert, null, tint = Color.White)
+                        }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Edit") }, onClick = {
+                                menu = false; editMode = true; selected = emptySet()
+                            })
+                            DropdownMenuItem(text = { Text("Pengaturan") }, onClick = {
+                                menu = false; showSettings = true
+                            })
+                        }
+                    }
+                }
+            }
+            item {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    listOf("Durasi", "Sampai jam").forEachIndexed { i, t ->
+                        Text(
+                            t,
+                            color = if (mode == i) Color.White else Gray,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(if (mode == i) Blue else CardBg)
+                                .clickable { mode = i }
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                }
+            }
+            item {
+                key(ver, mode) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (mode == 0) {
+                            Wheel(100, h) { h = it }
+                            Dot()
+                            Wheel(60, m) { m = it }
+                            Dot()
+                            Wheel(60, s) { s = it }
+                        } else {
+                            Wheel(24, ch) { ch = it }
+                            Dot()
+                            Wheel(60, cm) { cm = it }
+                        }
+                    }
+                }
+                if (mode == 1) {
+                    Text(
+                        "Berbunyi dalam " + fmtHuman(nextOccurrence(ch, cm, now) - now),
+                        color = Gray, fontSize = 15.sp,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
+                }
+            }
+            if (timers.isNotEmpty()) {
+                item {
+                    Text(
+                        "Timer aktif", color = Gray, fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    )
+                }
+                items(timers, key = { it.id }) { TimerCard(it, now) }
+            }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Timer yang sering digunakan", color = Gray, fontSize = 14.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (editMode) {
+                        Text("Batalkan", color = Blue, fontSize = 14.sp,
+                            modifier = Modifier.clickable { editMode = false; selected = emptySet() })
+                    } else {
+                        Text("Tambah", color = Blue, fontSize = 14.sp,
+                            modifier = Modifier.clickable { showAdd = true })
+                    }
+                }
+            }
+            items(presets, key = { it }) { p ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CardBg)
+                        .clickable {
+                            if (editMode) {
+                                selected = if (p in selected) selected - p else selected + p
+                            } else {
+                                val t = p / 1000
+                                h = (t / 3600).toInt().coerceAtMost(99)
+                                m = ((t % 3600) / 60).toInt()
+                                s = (t % 60).toInt()
+                                mode = 0
+                                ver++
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (editMode) {
+                        Checkbox(checked = p in selected, onCheckedChange = null)
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Text("Pengatur Waktu", color = Color.White, modifier = Modifier.weight(1f))
+                    Text(fmtClock(p), color = Color.White)
+                }
+            }
+        }
+
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp)) {
+            if (editMode) {
+                Button(
+                    onClick = {
+                        TimerStore.removePresets(selected)
+                        selected = emptySet(); editMode = false
+                    },
+                    enabled = selected.isNotEmpty()
+                ) { Text("Hapus (${selected.size})") }
+            } else {
+                Box(
+                    Modifier.size(64.dp).clip(CircleShape).background(Blue).clickable { startNow() },
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
+            }
+        }
+    }
+
+    if (showAdd) {
+        var ah by remember { mutableIntStateOf(0) }
+        var am by remember { mutableIntStateOf(15) }
+        var asec by remember { mutableIntStateOf(0) }
+        AlertDialog(
+            onDismissRequest = { showAdd = false },
+            containerColor = CardBg,
+            title = { Text("Tambahkan timer") },
+            text = {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Wheel(100, ah, width = 64.dp) { ah = it }
+                    Dot()
+                    Wheel(60, am, width = 64.dp) { am = it }
+                    Dot()
+                    Wheel(60, asec, width = 64.dp) { asec = it }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    TimerStore.addPreset(((ah * 60L + am) * 60 + asec) * 1000)
+                    showAdd = false
+                }) { Text("Selesai") }
+            },
+            dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Batalkan") } }
+        )
+    }
+
+    if (showSettings) {
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            containerColor = CardBg,
+            title = { Text("Pengaturan") },
+            text = {
+                Column {
+                    Text("Durasi dering", color = Gray)
+                    listOf(60 to "1 menit", 180 to "3 menit", 300 to "5 menit", 600 to "10 menit").forEach { (sec, lbl) ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { TimerStore.setSettings(settings.copy(ringSeconds = sec)) },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = settings.ringSeconds == sec, onClick = { TimerStore.setSettings(settings.copy(ringSeconds = sec)) })
+                            Text(lbl)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Getar", modifier = Modifier.weight(1f))
+                        Switch(checked = settings.vibrate, onCheckedChange = { TimerStore.setSettings(settings.copy(vibrate = it)) })
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Selesai") } }
+        )
+    }
+}
+
+@Composable
+fun Dot() {
+    Text("·", color = Color.White, fontSize = 36.sp, modifier = Modifier.padding(horizontal = 2.dp))
+}
+
+@Composable
+fun TimerCard(t: TimerItem, now: Long) {
+    val rem = t.remaining(now)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(CardBg)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val frac = if (t.totalMs > 0 && t.state != TState.RINGING) rem.toFloat() / t.totalMs else 0f
+        CircularProgressIndicator(
+            progress = { frac },
+            modifier = Modifier.size(52.dp),
+            color = Blue,
+            trackColor = Color(0xFF333338),
+            strokeWidth = 4.dp
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (t.state == TState.RINGING) "Selesai" else fmtClock(rem),
+                color = if (t.state == TState.PAUSED) Gray else Color.White,
+                fontSize = 28.sp
+            )
+            Text(
+                if (t.state == TState.PAUSED) "${t.label} · dijeda" else t.label,
+                color = Gray, fontSize = 13.sp
+            )
+        }
+        if (t.state == TState.RINGING) {
+            Button(onClick = { TimerStore.dismissRinging() }) { Text("Hentikan") }
+        } else {
+            IconButton(
+                onClick = { if (t.state == TState.RUNNING) TimerStore.pause(t.id) else TimerStore.resume(t.id) },
+                modifier = Modifier.size(44.dp).background(Blue, CircleShape)
+            ) {
+                Icon(
+                    if (t.state == TState.RUNNING) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    null, tint = Color.White
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            IconButton(
+                onClick = { TimerStore.cancel(t.id) },
+                modifier = Modifier.size(44.dp).background(Color(0xFF333338), CircleShape)
+            ) { Icon(Icons.Filled.Close, null, tint = Color.White) }
+        }
+    }
+}
+
+/** Roda putar tak berujung dengan snap. Menampilkan 3 baris, tengah = nilai terpilih. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Wheel(
+    count: Int,
+    initial: Int,
+    width: androidx.compose.ui.unit.Dp = 88.dp,
+    onChange: (Int) -> Unit
+) {
+    val itemH = 56.dp
+    val itemPx = with(LocalDensity.current) { itemH.toPx() }
+    val state = rememberLazyListState(initialFirstVisibleItemIndex = count * 500 + initial - 1)
+    val fling = rememberSnapFlingBehavior(state)
+    val center by remember {
+        derivedStateOf {
+            state.firstVisibleItemIndex + 1 + if (state.firstVisibleItemScrollOffset > itemPx / 2) 1 else 0
+        }
+    }
+    val cb by rememberUpdatedState(onChange)
+    LaunchedEffect(Unit) {
+        snapshotFlow { center }.collect { cb(((it % count) + count) % count) }
+    }
+    LazyColumn(state = state, flingBehavior = fling, modifier = Modifier.width(width).height(itemH * 3)) {
+        items(count * 1000) { i ->
+            val isC = i == center
+            Box(Modifier.height(itemH).width(width), contentAlignment = Alignment.Center) {
+                Text(
+                    "%02d".format(i % count),
+                    fontSize = if (isC) 42.sp else 30.sp,
+                    color = if (isC) Color.White else Dim
+                )
+            }
+        }
+    }
+}

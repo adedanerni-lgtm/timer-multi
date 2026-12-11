@@ -12,6 +12,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.MediaPlayer
@@ -28,7 +29,9 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
 
-private const val CH_RUN = "timer_run"
+// Channel baru: importance DEFAULT (tanpa suara) supaya notifikasi masuk bagian atas,
+// bukan bagian "Senyap".
+private const val CH_RUN = "timer_run_top"
 private const val CH_RING = "timer_ring"
 private const val NOTIF_ID = 1
 
@@ -52,8 +55,14 @@ class TimerService : Service() {
         super.onCreate()
         TimerStore.init(this)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.deleteNotificationChannel("timer_run")
         nm.createNotificationChannel(
-            NotificationChannel(CH_RUN, "Timer berjalan", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CH_RUN, "Timer berjalan", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+                setShowBadge(false)
+            }
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_RING, "Timer selesai", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -131,8 +140,8 @@ class TimerService : Service() {
             .build()
 
     /**
-     * Ikon status bar berupa teks sisa waktu (mis. "22j", "5m", "40d"), dipakai di HP yang
-     * belum mendukung chip bawaan Android 16.
+     * Ikon status bar berupa teks sisa waktu (mis. "22j", "5m", "40d"). Teks diregangkan sampai
+     * memenuhi kotak ikon supaya sebesar mungkin.
      */
     private fun textIcon(text: String): IconCompat {
         if (text == lastIconText) lastIcon?.let { return it }
@@ -141,14 +150,21 @@ class TimerService : Service() {
         val c = Canvas(bmp)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            typeface = Typeface.DEFAULT_BOLD
-            textAlign = Paint.Align.CENTER
-            textSize = 78f
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            textSize = 100f
         }
-        val w = p.measureText(text)
-        if (w > size - 2) p.textSize = 78f * (size - 2) / w
-        val fm = p.fontMetrics
-        c.drawText(text, size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, p)
+        val r = Rect()
+        p.getTextBounds(text, 0, text.length, r)
+        if (r.width() > 0 && r.height() > 0) {
+            val box = size - 4f
+            val sx = box / r.width()
+            val sy = minOf(box / r.height(), sx * 1.7f)
+            c.save()
+            c.translate(size / 2f, size / 2f)
+            c.scale(sx, sy)
+            c.drawText(text, -(r.left + r.width() / 2f), -(r.top + r.height() / 2f), p)
+            c.restore()
+        }
         val icon = IconCompat.createWithBitmap(bmp)
         lastIconText = text
         lastIcon = icon
@@ -170,26 +186,21 @@ class TimerService : Service() {
         val primary = running.minByOrNull { it.endAt } ?: active.first()
         val rem = primary.remaining(now)
         val isRunning = primary.state == TState.RUNNING
-        val sdk = Build.VERSION.SDK_INT
         // Android 16+ dengan "Pembaruan langsung" aktif -> pakai chip bawaan sistem
-        val promo = sdk >= 36 && Promo.canPost(this) != false
-        val diag = when {
-            sdk < 36 -> "Android API $sdk · chip belum didukung"
-            promo -> "Android API $sdk · chip aktif"
-            else -> "Android API $sdk · chip nonaktif di pengaturan"
-        }
-        val sub = if (active.size > 1) "${active.size} timer aktif · $diag" else diag
+        val promo = Build.VERSION.SDK_INT >= 36 && Promo.canPost(this) != false
+        val sub = if (active.size > 1) "${active.size} timer aktif" else ""
         val statusText = if (isRunning) "Timer berjalan..." else "Timer dijeda"
 
         val b = NotificationCompat.Builder(this, CH_RUN)
             .setContentTitle(fmtClock(rem))
             .setContentText(statusText)
-            .setSubText(sub)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openApp())
+        if (sub.isNotEmpty()) b.setSubText(sub)
 
         if (promo) {
             if (isRunning) flip = !flip
@@ -210,9 +221,8 @@ class TimerService : Service() {
                 if (isRunning) textIcon(fmtShort(rem).replace(" ", ""))
                 else IconCompat.createWithResource(this, R.drawable.ic_hourglass_a)
             )
-            val rv = customView(fmtClock(rem), statusText, isRunning, primary.id)
             b.setStyle(NotificationCompat.DecoratedCustomViewStyle())
-                .setCustomContentView(rv)
+                .setCustomContentView(customView(fmtClock(rem), statusText, isRunning, primary.id))
                 .setCustomBigContentView(customView(fmtClock(rem), statusText, isRunning, primary.id))
         }
         return b.build()

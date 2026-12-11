@@ -43,6 +43,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -51,14 +52,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -66,17 +68,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 val Blue = Color(0xFF3478F6)
 val CardBg = Color(0xFF1C1C1E)
 val Dim = Color(0xFF55555A)
 val Gray = Color(0xFF9A9AA0)
+
+sealed interface UpState {
+    object Idle : UpState
+    object Checking : UpState
+    object Latest : UpState
+    data class Available(val info: Updater.Info) : UpState
+    data class Downloading(val progress: Float) : UpState
+    data class Error(val msg: String) : UpState
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -102,6 +119,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun App() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     val timers by TimerStore.timers.collectAsState()
     val presets by TimerStore.presets.collectAsState()
     val settings by TimerStore.settings.collectAsState()
@@ -127,6 +146,38 @@ fun App() {
     var showAdd by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
 
+    var up by remember { mutableStateOf<UpState>(UpState.Idle) }
+    var showUp by remember { mutableStateOf(false) }
+
+    fun checkUpdate() {
+        scope.launch {
+            up = UpState.Checking
+            up = try {
+                val info = withContext(Dispatchers.IO) { Updater.check() }
+                if (info != null && info.build > Updater.currentBuild(ctx)) UpState.Available(info) else UpState.Latest
+            } catch (e: Exception) {
+                UpState.Error(e.message ?: "tidak ada koneksi")
+            }
+        }
+    }
+
+    fun doUpdate(info: Updater.Info) {
+        scope.launch {
+            up = UpState.Downloading(0f)
+            try {
+                val f = withContext(Dispatchers.IO) {
+                    Updater.download(ctx, info) { p -> up = UpState.Downloading(p) }
+                }
+                up = UpState.Available(info)
+                if (Updater.install(ctx, f)) showUp = false
+            } catch (e: Exception) {
+                up = UpState.Error(e.message ?: "unduhan gagal")
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) { checkUpdate() } // cek diam-diam saat aplikasi dibuka
+
     fun startNow() {
         if (mode == 0) {
             val total = ((h * 60L + m) * 60 + s) * 1000
@@ -138,6 +189,17 @@ fun App() {
                 "Sampai %02d.%02d".format(ch, cm), true
             )
         }
+    }
+
+    fun resetPicker() {
+        if (mode == 0) {
+            h = 0; m = 0; s = 0
+        } else {
+            val c = Calendar.getInstance()
+            ch = c.get(Calendar.HOUR_OF_DAY)
+            cm = c.get(Calendar.MINUTE)
+        }
+        ver++
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
@@ -156,10 +218,32 @@ fun App() {
                             DropdownMenuItem(text = { Text("Edit") }, onClick = {
                                 menu = false; editMode = true; selected = emptySet()
                             })
+                            DropdownMenuItem(text = { Text("Periksa pembaruan") }, onClick = {
+                                menu = false; showUp = true
+                                if (up !is UpState.Available && up !is UpState.Downloading) checkUpdate()
+                            })
                             DropdownMenuItem(text = { Text("Pengaturan") }, onClick = {
                                 menu = false; showSettings = true
                             })
                         }
+                    }
+                }
+            }
+            val upAvail = up as? UpState.Available
+            if (upAvail != null) {
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF16305F))
+                            .clickable { showUp = true }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Pembaruan tersedia (build ${upAvail.info.build})", color = Color.White, modifier = Modifier.weight(1f))
+                        Text("Perbarui", color = Blue, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -177,6 +261,15 @@ fun App() {
                         )
                         Spacer(Modifier.width(8.dp))
                     }
+                    Text(
+                        "Reset",
+                        color = Color(0xFFFF6B6B),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(CardBg)
+                            .clickable { resetPicker() }
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
                 }
             }
             item {
@@ -204,7 +297,7 @@ fun App() {
                         "Berbunyi dalam " + fmtHuman(nextOccurrence(ch, cm, now) - now),
                         color = Gray, fontSize = 15.sp,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -313,6 +406,7 @@ fun App() {
     }
 
     if (showSettings) {
+        val promo = Promo.canPost(ctx)
         AlertDialog(
             onDismissRequest = { showSettings = false },
             containerColor = CardBg,
@@ -333,9 +427,62 @@ fun App() {
                         Text("Getar", modifier = Modifier.weight(1f))
                         Switch(checked = settings.vibrate, onCheckedChange = { TimerStore.setSettings(settings.copy(vibrate = it)) })
                     }
+                    if (Build.VERSION.SDK_INT >= 36) {
+                        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Chip di status bar")
+                                Text(
+                                    if (promo == false) "Nonaktif, ketuk Atur lalu aktifkan" else "Aktif",
+                                    color = Gray, fontSize = 12.sp
+                                )
+                            }
+                            TextButton(onClick = { Promo.openSettings(ctx) }) { Text("Atur") }
+                        }
+                    }
+                    Text(
+                        "Versi: build ${Updater.currentBuild(ctx)}",
+                        color = Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)
+                    )
                 }
             },
             confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Selesai") } }
+        )
+    }
+
+    if (showUp) {
+        val u = up
+        AlertDialog(
+            onDismissRequest = { if (u !is UpState.Downloading) showUp = false },
+            containerColor = CardBg,
+            title = { Text("Pembaruan aplikasi") },
+            text = {
+                Column {
+                    Text("Versi terpasang: build ${Updater.currentBuild(ctx)}", color = Gray)
+                    Spacer(Modifier.height(10.dp))
+                    when (u) {
+                        is UpState.Checking -> Text("Memeriksa pembaruan...")
+                        is UpState.Latest -> Text("Aplikasi sudah versi terbaru.")
+                        is UpState.Available -> Text("Tersedia: build ${u.info.build} (${u.info.size / 1_000_000} MB)")
+                        is UpState.Downloading -> {
+                            Text("Mengunduh... ${(u.progress * 100).toInt()}%")
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(progress = { u.progress }, modifier = Modifier.fillMaxWidth())
+                        }
+                        is UpState.Error -> Text("Gagal: ${u.msg}")
+                        else -> {}
+                    }
+                }
+            },
+            confirmButton = {
+                when (u) {
+                    is UpState.Available -> TextButton(onClick = { doUpdate(u.info) }) { Text("Unduh & pasang") }
+                    is UpState.Latest, is UpState.Error, is UpState.Idle -> TextButton(onClick = { checkUpdate() }) { Text("Periksa lagi") }
+                    else -> {}
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUp = false }, enabled = u !is UpState.Downloading) { Text("Tutup") }
+            }
         )
     }
 }
@@ -404,7 +551,7 @@ fun TimerCard(t: TimerItem, now: Long) {
 fun Wheel(
     count: Int,
     initial: Int,
-    width: androidx.compose.ui.unit.Dp = 88.dp,
+    width: Dp = 88.dp,
     onChange: (Int) -> Unit
 ) {
     val itemH = 56.dp

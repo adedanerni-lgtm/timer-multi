@@ -20,8 +20,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Siapkan keystore tetap (supaya update bisa menimpa versi lama)
+        run: base64 -d signing/keystore.b64 > app/release.keystore
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon -PbuildNumber=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: timer-multi-debug
@@ -31,4 +33,5 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: Build ${{ github.run_number }}
+          make_latest: true
           files: app/build/outputs/apk/debug/app-debug.apk

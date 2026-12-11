@@ -11,11 +11,29 @@ android {
         applicationId = "com.timermulti"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // versionCode = nomor build GitHub Actions; dipakai fitur update di aplikasi
+        versionCode = (project.findProperty("buildNumber") as String?)?.toIntOrNull() ?: 1
+        versionName = "1." + versionCode
+    }
+
+    signingConfigs {
+        create("app") {
+            val f = file("release.keystore")
+            if (f.exists()) {
+                storeFile = f
+                storePassword = "timermulti"
+                keyAlias = "timer"
+                keyPassword = "timermulti"
+            }
+        }
     }
 
     buildTypes {
+        getByName("debug") {
+            if (file("release.keystore").exists()) {
+                signingConfig = signingConfigs.getByName("app")
+            }
+        }
         release {
             isMinifyEnabled = false
         }

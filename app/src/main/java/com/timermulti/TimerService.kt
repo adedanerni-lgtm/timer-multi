@@ -8,6 +8,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -20,6 +25,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
 
 private const val CH_RUN = "timer_run"
 private const val CH_RING = "timer_ring"
@@ -29,7 +35,8 @@ class TimerService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
     private var ringing = false
-    private var flip = false
+    private var lastIconText = ""
+    private var lastIcon: IconCompat? = null
 
     private val tick = Runnable { refresh() }
     private val autoStop = Runnable {
@@ -121,15 +128,45 @@ class TimerService : Service() {
             .setContentTitle("Timer")
             .build()
 
+    /**
+     * Ikon status bar berupa teks sisa waktu (mis. "22j", "5m", "40d"), digambar sebagai bitmap
+     * sehingga sisa waktu terlihat di status bar tanpa menarik bar notifikasi.
+     */
+    private fun textIcon(text: String): IconCompat {
+        if (text == lastIconText) lastIcon?.let { return it }
+        val size = 96
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+            textSize = 78f
+        }
+        val w = p.measureText(text)
+        if (w > size - 2) p.textSize = 78f * (size - 2) / w
+        val fm = p.fontMetrics
+        c.drawText(text, size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, p)
+        val icon = IconCompat.createWithBitmap(bmp)
+        lastIconText = text
+        lastIcon = icon
+        return icon
+    }
+
     private fun runNotification(active: List<TimerItem>, now: Long): Notification {
         val running = active.filter { it.state == TState.RUNNING }
         val primary = running.minByOrNull { it.endAt } ?: active.first()
         val rem = primary.remaining(now)
         val isRunning = primary.state == TState.RUNNING
-        if (isRunning) flip = !flip
+
+        val icon = if (isRunning) {
+            textIcon(fmtShort(rem).replace(" ", ""))
+        } else {
+            IconCompat.createWithResource(this, R.drawable.ic_hourglass_a)
+        }
 
         val b = NotificationCompat.Builder(this, CH_RUN)
-            .setSmallIcon(if (isRunning && flip) R.drawable.ic_hourglass_b else R.drawable.ic_hourglass_a)
+            .setSmallIcon(icon)
             .setContentTitle(fmtClock(rem))
             .setContentText(if (isRunning) "Timer berjalan..." else "Timer dijeda")
             .setOngoing(true)

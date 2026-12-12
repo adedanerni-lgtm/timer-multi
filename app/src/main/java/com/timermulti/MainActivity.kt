@@ -147,7 +147,6 @@ fun App() {
     var selected by remember { mutableStateOf(setOf<Long>()) }
     var showAdd by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
-    var iconStyle by remember { mutableIntStateOf(IconStyle.get(ctx)) }
 
     var up by remember { mutableStateOf<UpState>(UpState.Idle) }
     var showUp by remember { mutableStateOf(false) }
@@ -430,23 +429,6 @@ fun App() {
                         Text("Getar", modifier = Modifier.weight(1f))
                         Switch(checked = settings.vibrate, onCheckedChange = { TimerStore.setSettings(settings.copy(vibrate = it)) })
                     }
-                    Text("Ikon status bar", color = Gray, modifier = Modifier.padding(top = 16.dp))
-                    listOf(
-                        IconStyle.BOX to "A · Kotak putih",
-                        IconStyle.CAPSULE to "B · Kapsul berbingkai"
-                    ).forEach { (v, lbl) ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { iconStyle = v; IconStyle.set(ctx, v) },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = iconStyle == v, onClick = { iconStyle = v; IconStyle.set(ctx, v) })
-                            Text(lbl)
-                        }
-                    }
-                    Text(
-                        "Hanya jumlah jam yang tampil. Di bawah 1 jam, ikonnya jam pasir.",
-                        color = Gray, fontSize = 12.sp
-                    )
                     if (Build.VERSION.SDK_INT >= 36) {
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {

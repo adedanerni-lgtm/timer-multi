@@ -12,10 +12,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.MediaPlayer
@@ -41,7 +38,7 @@ class TimerService : Service() {
     private var player: MediaPlayer? = null
     private var ringing = false
     private var flip = false
-    private var lastIconKey = ""
+    private var lastIconText = ""
     private var lastIcon: IconCompat? = null
 
     private val tick = Runnable { refresh() }
@@ -141,56 +138,33 @@ class TimerService : Service() {
             .build()
 
     /**
-     * Ikon status bar berisi jumlah jam, mis. "22j".
-     * Gaya A: kotak putih dengan angka berlubang. Gaya B: kapsul berbingkai dengan angka putih.
-     * Huruf tidak diregangkan; ukurannya hanya diperkecil bila terlalu lebar.
+     * Ikon status bar berupa teks sisa waktu (mis. "22j", "5m", "40d"). Teks diregangkan sampai
+     * memenuhi kotak ikon supaya sebesar mungkin.
      */
-    private fun hourIcon(hours: Long, style: Int): IconCompat {
-        val key = "$style:$hours"
-        if (key == lastIconKey) lastIcon?.let { return it }
-
+    private fun textIcon(text: String): IconCompat {
+        if (text == lastIconText) lastIcon?.let { return it }
         val size = 96
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
-        val face = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        val num = hours.toString()
-        val unit = "j"
-        val gap = 3f
-
-        val pNum = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face; textSize = 56f }
-        val pUnit = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = face; textSize = 34f }
-        val avail = 70f
-        val total = pNum.measureText(num) + gap + pUnit.measureText(unit)
-        if (total > avail) {
-            val k = avail / total
-            pNum.textSize *= k
-            pUnit.textSize *= k
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            textSize = 100f
         }
-        val tw = pNum.measureText(num) + gap + pUnit.measureText(unit)
-        val x0 = (size - tw) / 2f
-        val nb = Rect()
-        pNum.getTextBounds(num, 0, num.length, nb)
-        val baseline = size / 2f + nb.height() / 2f
-
-        val shape = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-        if (style == IconStyle.CAPSULE) {
-            shape.style = Paint.Style.STROKE
-            shape.strokeWidth = 6f
-            c.drawRoundRect(RectF(7f, 17f, 89f, 79f), 20f, 20f, shape)
-            pNum.color = Color.WHITE
-            pUnit.color = Color.WHITE
-        } else {
-            shape.style = Paint.Style.FILL
-            c.drawRoundRect(RectF(4f, 14f, 92f, 82f), 22f, 22f, shape)
-            val clear = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
-            pNum.xfermode = clear
-            pUnit.xfermode = clear
+        val r = Rect()
+        p.getTextBounds(text, 0, text.length, r)
+        if (r.width() > 0 && r.height() > 0) {
+            val box = size - 4f
+            val sx = box / r.width()
+            val sy = minOf(box / r.height(), sx * 1.7f)
+            c.save()
+            c.translate(size / 2f, size / 2f)
+            c.scale(sx, sy)
+            c.drawText(text, -(r.left + r.width() / 2f), -(r.top + r.height() / 2f), p)
+            c.restore()
         }
-        c.drawText(num, x0, baseline, pNum)
-        c.drawText(unit, x0 + pNum.measureText(num) + gap, baseline, pUnit)
-
         val icon = IconCompat.createWithBitmap(bmp)
-        lastIconKey = key
+        lastIconText = text
         lastIcon = icon
         return icon
     }
@@ -222,6 +196,10 @@ class TimerService : Service() {
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            // Waktu "sekarang" di setiap pembaruan: sistem menganggap notifikasi ini paling baru,
+            // jadi selalu di urutan teratas di antara notifikasi biasa. Jamnya sendiri disembunyikan.
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(false)
             .setContentIntent(openApp())
         if (sub.isNotEmpty()) b.setSubText(sub)
 
@@ -239,18 +217,10 @@ class TimerService : Service() {
                 putString("android.shortCriticalText", fmtShort(rem))
             })
         } else {
-            // Hanya jam yang ditampilkan (dibulatkan ke bawah, seperti "6 j" di Jam bawaan).
-            // Di bawah 1 jam atau saat dijeda: ikon jam pasir.
-            val hours = rem / 3_600_000L
-            val icon: IconCompat = when {
-                !isRunning -> IconCompat.createWithResource(this, R.drawable.ic_hourglass_a)
-                hours >= 1 -> hourIcon(minOf(hours, 99L), IconStyle.get(this))
-                else -> {
-                    flip = !flip
-                    IconCompat.createWithResource(this, if (flip) R.drawable.ic_hourglass_b else R.drawable.ic_hourglass_a)
-                }
-            }
-            b.setSmallIcon(icon)
+            b.setSmallIcon(
+                if (isRunning) textIcon(fmtShort(rem).replace(" ", ""))
+                else IconCompat.createWithResource(this, R.drawable.ic_hourglass_a)
+            )
             b.setStyle(NotificationCompat.DecoratedCustomViewStyle())
                 .setCustomContentView(customView(fmtClock(rem), statusText, isRunning, primary.id))
                 .setCustomBigContentView(customView(fmtClock(rem), statusText, isRunning, primary.id))

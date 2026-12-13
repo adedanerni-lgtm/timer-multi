@@ -41,7 +41,6 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -71,6 +70,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -86,10 +86,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 
-val Blue = Color(0xFF3478F6)
-val CardBg = Color(0xFF1C1C1E)
-val Dim = Color(0xFF55555A)
-val Gray = Color(0xFF9A9AA0)
+// Warna diambil dari logo baru: latar ungu sangat gelap dan ungu terang.
+val Accent = Color(0xFFA33FE8)
+val BgCenter = Color(0xFF211333)
+val BgEdge = Color(0xFF150B23)
+val CardBg = Color(0xFF2A1A3E)
+val Chip = Color(0xFF3D2A55)
+val Dim = Color(0xFF6A5A80)
+val Gray = Color(0xFFB3A6C7)
 
 sealed interface UpState {
     object Idle : UpState
@@ -116,7 +120,7 @@ class MainActivity : ComponentActivity() {
         TimerStore.poke()
         setContent {
             MaterialTheme(
-                colorScheme = darkColorScheme(primary = Blue, background = Color.Black, surface = CardBg)
+                colorScheme = darkColorScheme(primary = Accent, background = BgEdge, surface = CardBg)
             ) { App() }
         }
     }
@@ -209,7 +213,12 @@ fun App() {
         ver++
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.radialGradient(listOf(BgCenter, BgEdge), radius = 1500f))
+            .systemBarsPadding()
+    ) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -244,13 +253,13 @@ fun App() {
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF16305F))
+                            .background(Color(0xFF45206F))
                             .clickable { showUp = true }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Pembaruan tersedia (build ${upAvail.info.build})", color = Color.White, modifier = Modifier.weight(1f))
-                        Text("Perbarui", color = Blue, fontWeight = FontWeight.Medium)
+                        Text("Perbarui", color = Color(0xFFD9A3F0), fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -262,7 +271,7 @@ fun App() {
                             color = if (mode == i) Color.White else Gray,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
-                                .background(if (mode == i) Blue else CardBg)
+                                .background(if (mode == i) Accent else CardBg)
                                 .clickable { mode = i }
                                 .padding(horizontal = 16.dp, vertical = 8.dp)
                         )
@@ -270,7 +279,7 @@ fun App() {
                     }
                     Text(
                         "Reset",
-                        color = Color(0xFFFF6B6B),
+                        color = Color(0xFFFF8FA8),
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
                             .background(CardBg)
@@ -327,10 +336,10 @@ fun App() {
                         modifier = Modifier.weight(1f)
                     )
                     if (editMode) {
-                        Text("Batalkan", color = Blue, fontSize = 14.sp,
+                        Text("Batalkan", color = Color(0xFFD9A3F0), fontSize = 14.sp,
                             modifier = Modifier.clickable { editMode = false; selected = emptySet() })
                     } else {
-                        Text("Tambah", color = Blue, fontSize = 14.sp,
+                        Text("Tambah", color = Color(0xFFD9A3F0), fontSize = 14.sp,
                             modifier = Modifier.clickable { showAdd = true })
                     }
                 }
@@ -378,7 +387,7 @@ fun App() {
                 ) { Text("Hapus (${selected.size})") }
             } else {
                 Box(
-                    Modifier.size(64.dp).clip(CircleShape).background(Blue).clickable { startNow() },
+                    Modifier.size(64.dp).clip(CircleShape).background(Accent).clickable { startNow() },
                     contentAlignment = Alignment.Center
                 ) { Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
             }
@@ -456,7 +465,7 @@ fun App() {
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF3A3A3F))
+                            .background(Chip)
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -546,15 +555,17 @@ fun TimerCard(t: TimerItem, now: Long) {
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val frac = if (t.totalMs > 0 && t.state != TState.RINGING) rem.toFloat() / t.totalMs else 0f
-        CircularProgressIndicator(
-            progress = { frac },
-            modifier = Modifier.size(52.dp),
-            color = Blue,
-            trackColor = Color(0xFF333338),
-            strokeWidth = 4.dp
+        val frac = if (t.totalMs > 0 && t.state != TState.RINGING) {
+            (rem.toFloat() / t.totalMs).coerceIn(0f, 1f)
+        } else 0f
+        Hourglass(
+            fraction = frac,
+            state = t.state,
+            startedAt = t.id,
+            cardColor = CardBg,
+            modifier = Modifier.size(width = 44.dp, height = 63.dp)
         )
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 if (t.state == TState.RINGING) "Selesai" else fmtClock(rem),
@@ -571,7 +582,7 @@ fun TimerCard(t: TimerItem, now: Long) {
         } else {
             IconButton(
                 onClick = { if (t.state == TState.RUNNING) TimerStore.pause(t.id) else TimerStore.resume(t.id) },
-                modifier = Modifier.size(44.dp).background(Blue, CircleShape)
+                modifier = Modifier.size(44.dp).background(Accent, CircleShape)
             ) {
                 Icon(
                     if (t.state == TState.RUNNING) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -581,7 +592,7 @@ fun TimerCard(t: TimerItem, now: Long) {
             Spacer(Modifier.width(8.dp))
             IconButton(
                 onClick = { TimerStore.cancel(t.id) },
-                modifier = Modifier.size(44.dp).background(Color(0xFF333338), CircleShape)
+                modifier = Modifier.size(44.dp).background(Chip, CircleShape)
             ) { Icon(Icons.Filled.Close, null, tint = Color.White) }
         }
     }

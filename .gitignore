@@ -5,3 +5,4 @@ local.properties
 .idea/
 *.apk
 app/release.keystore
+app/src/main/res/drawable-nodpi/logo_hourglass.webp

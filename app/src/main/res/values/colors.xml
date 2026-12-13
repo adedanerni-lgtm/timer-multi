@@ -1,3 +1,4 @@
 <resources>
     <color name="launcher_bg">#B026FF</color>
+    <color name="app_bg">#150B23</color>
 </resources>

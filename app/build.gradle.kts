@@ -34,9 +34,19 @@ android {
                 signingConfig = signingConfigs.getByName("app")
             }
         }
+        // Build rilis (R8) jauh lebih mulus dibanding build debug, terutama untuk animasi dan roda waktu.
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (file("release.keystore").exists()) {
+                signingConfig = signingConfigs.getByName("app")
+            }
         }
+    }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

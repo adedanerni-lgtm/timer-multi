@@ -27,16 +27,16 @@ jobs:
           mkdir -p app/src/main/res/drawable-nodpi
           base64 -d assets-src/logo_hourglass.b64 > app/src/main/res/drawable-nodpi/logo_hourglass.webp
           ls -la app/src/main/res/drawable-nodpi
-      - name: Build APK
-        run: gradle assembleDebug --no-daemon -PbuildNumber=${{ github.run_number }}
+      - name: Build APK rilis (mulus)
+        run: gradle assembleRelease --no-daemon -PbuildNumber=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
-          name: timer-multi-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: timer-multi-release
+          path: app/build/outputs/apk/release/app-release.apk
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Build ${{ github.run_number }}
           make_latest: true
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: app/build/outputs/apk/release/app-release.apk

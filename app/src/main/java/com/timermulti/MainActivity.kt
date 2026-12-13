@@ -55,8 +55,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,15 +64,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -82,9 +83,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
+import kotlin.math.abs
 
 // Warna diambil dari logo baru: latar ungu sangat gelap dan ungu terang.
 val Accent = Color(0xFFA33FE8)
@@ -136,17 +139,19 @@ fun App() {
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
             value = System.currentTimeMillis()
-            delay(200)
+            delay(250)
         }
     }
 
     var mode by remember { mutableIntStateOf(0) } // 0 = durasi, 1 = sampai jam
-    var h by remember { mutableIntStateOf(0) }
-    var m by remember { mutableIntStateOf(5) }
-    var s by remember { mutableIntStateOf(0) }
+    // Nilai roda disimpan sebagai objek state dan HANYA dibaca di callback, supaya menggeser roda
+    // tidak memicu penyusunan ulang layar utama.
+    val hS = remember { mutableIntStateOf(0) }
+    val mS = remember { mutableIntStateOf(5) }
+    val sS = remember { mutableIntStateOf(0) }
     val plus1h = remember { Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1) } }
-    var ch by remember { mutableIntStateOf(plus1h.get(Calendar.HOUR_OF_DAY)) }
-    var cm by remember { mutableIntStateOf(plus1h.get(Calendar.MINUTE)) }
+    val chS = remember { mutableIntStateOf(plus1h.get(Calendar.HOUR_OF_DAY)) }
+    val cmS = remember { mutableIntStateOf(plus1h.get(Calendar.MINUTE)) }
     var ver by remember { mutableIntStateOf(0) }
 
     var menu by remember { mutableStateOf(false) }
@@ -191,24 +196,24 @@ fun App() {
 
     fun startNow() {
         if (mode == 0) {
-            val total = ((h * 60L + m) * 60 + s) * 1000
+            val total = ((hS.intValue * 60L + mS.intValue) * 60 + sS.intValue) * 1000
             TimerStore.start(total, "Pengatur Waktu", false)
         } else {
-            val target = nextOccurrence(ch, cm)
+            val target = nextOccurrence(chS.intValue, cmS.intValue)
             TimerStore.start(
                 target - System.currentTimeMillis(),
-                "Sampai %02d.%02d".format(ch, cm), true
+                "Sampai %02d.%02d".format(chS.intValue, cmS.intValue), true
             )
         }
     }
 
     fun resetPicker() {
         if (mode == 0) {
-            h = 0; m = 0; s = 0
+            hS.intValue = 0; mS.intValue = 0; sS.intValue = 0
         } else {
             val c = Calendar.getInstance()
-            ch = c.get(Calendar.HOUR_OF_DAY)
-            cm = c.get(Calendar.MINUTE)
+            chS.intValue = c.get(Calendar.HOUR_OF_DAY)
+            cmS.intValue = c.get(Calendar.MINUTE)
         }
         ver++
     }
@@ -296,25 +301,20 @@ fun App() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         if (mode == 0) {
-                            Wheel(100, h) { h = it }
+                            Wheel(100, hS)
                             Dot()
-                            Wheel(60, m) { m = it }
+                            Wheel(60, mS)
                             Dot()
-                            Wheel(60, s) { s = it }
+                            Wheel(60, sS)
                         } else {
-                            Wheel(24, ch) { ch = it }
+                            Wheel(24, chS)
                             Dot()
-                            Wheel(60, cm) { cm = it }
+                            Wheel(60, cmS)
                         }
                     }
                 }
                 if (mode == 1) {
-                    Text(
-                        "Berbunyi dalam " + fmtHuman(nextOccurrence(ch, cm, now) - now),
-                        color = Gray, fontSize = 15.sp,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                        textAlign = TextAlign.Center
-                    )
+                    ClockHint(chS, cmS, now)
                 }
             }
             if (timers.isNotEmpty()) {
@@ -356,9 +356,9 @@ fun App() {
                                 selected = if (p in selected) selected - p else selected + p
                             } else {
                                 val t = p / 1000
-                                h = (t / 3600).toInt().coerceAtMost(99)
-                                m = ((t % 3600) / 60).toInt()
-                                s = (t % 60).toInt()
+                                hS.intValue = (t / 3600).toInt().coerceAtMost(99)
+                                mS.intValue = ((t % 3600) / 60).toInt()
+                                sS.intValue = (t % 60).toInt()
                                 mode = 0
                                 ver++
                             }
@@ -395,25 +395,25 @@ fun App() {
     }
 
     if (showAdd) {
-        var ah by remember { mutableIntStateOf(0) }
-        var am by remember { mutableIntStateOf(15) }
-        var asec by remember { mutableIntStateOf(0) }
+        val ahS = remember { mutableIntStateOf(0) }
+        val amS = remember { mutableIntStateOf(15) }
+        val asS = remember { mutableIntStateOf(0) }
         AlertDialog(
             onDismissRequest = { showAdd = false },
             containerColor = CardBg,
             title = { Text("Tambahkan timer") },
             text = {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    Wheel(100, ah, width = 64.dp) { ah = it }
+                    Wheel(100, ahS, width = 64.dp)
                     Dot()
-                    Wheel(60, am, width = 64.dp) { am = it }
+                    Wheel(60, amS, width = 64.dp)
                     Dot()
-                    Wheel(60, asec, width = 64.dp) { asec = it }
+                    Wheel(60, asS, width = 64.dp)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    TimerStore.addPreset(((ah * 60L + am) * 60 + asec) * 1000)
+                    TimerStore.addPreset(((ahS.intValue * 60L + amS.intValue) * 60 + asS.intValue) * 1000)
                     showAdd = false
                 }) { Text("Selesai") }
             },
@@ -538,6 +538,17 @@ fun App() {
     }
 }
 
+/** Teks "Berbunyi dalam ..." dipisah supaya perubahan jam/menit hanya menyusun ulang bagian kecil ini. */
+@Composable
+fun ClockHint(chS: MutableIntState, cmS: MutableIntState, now: Long) {
+    Text(
+        "Berbunyi dalam " + fmtHuman(nextOccurrence(chS.intValue, cmS.intValue, now) - now),
+        color = Gray, fontSize = 15.sp,
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        textAlign = TextAlign.Center
+    )
+}
+
 @Composable
 fun Dot() {
     Text("·", color = Color.White, fontSize = 36.sp, modifier = Modifier.padding(horizontal = 2.dp))
@@ -598,37 +609,58 @@ fun TimerCard(t: TimerItem, now: Long) {
     }
 }
 
-/** Roda putar tak berujung dengan snap. Menampilkan 3 baris, tengah = nilai terpilih. */
+/**
+ * Roda putar tak berujung dengan snap, dibuat ringan supaya geseran mulus:
+ *  - ukuran dan keburaman tiap angka diatur lewat graphicsLayer (hanya fase gambar, tanpa
+ *    menyusun ulang atau mengukur ulang teks saat digeser),
+ *  - teks dibuat sekali di awal,
+ *  - nilai terpilih ditulis ke state yang tidak dibaca saat penyusunan, jadi layar utama tidak
+ *    ikut disusun ulang pada setiap angka yang lewat.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Wheel(
     count: Int,
-    initial: Int,
-    width: Dp = 88.dp,
-    onChange: (Int) -> Unit
+    value: MutableIntState,
+    width: Dp = 88.dp
 ) {
     val itemH = 56.dp
     val itemPx = with(LocalDensity.current) { itemH.toPx() }
+    val initial = remember { Snapshot.withoutReadObservation { value.intValue } }
     val state = rememberLazyListState(initialFirstVisibleItemIndex = count * 500 + initial - 1)
     val fling = rememberSnapFlingBehavior(state)
-    val center by remember {
-        derivedStateOf {
+    val labels = remember(count) { Array(count) { "%02d".format(it) } }
+
+    LaunchedEffect(state) {
+        snapshotFlow {
             state.firstVisibleItemIndex + 1 + if (state.firstVisibleItemScrollOffset > itemPx / 2) 1 else 0
-        }
+        }.distinctUntilChanged().collect { value.intValue = ((it % count) + count) % count }
     }
-    val cb by rememberUpdatedState(onChange)
-    LaunchedEffect(Unit) {
-        snapshotFlow { center }.collect { cb(((it % count) + count) % count) }
-    }
+
     LazyColumn(state = state, flingBehavior = fling, modifier = Modifier.width(width).height(itemH * 3)) {
         items(count * 1000) { i ->
-            val isC = i == center
-            Box(Modifier.height(itemH).width(width), contentAlignment = Alignment.Center) {
-                Text(
-                    "%02d".format(i % count),
-                    fontSize = if (isC) 42.sp else 30.sp,
-                    color = if (isC) Color.White else Dim
-                )
+            Box(
+                Modifier
+                    .height(itemH)
+                    .width(width)
+                    .graphicsLayer {
+                        val info = state.layoutInfo
+                        val item = info.visibleItemsInfo.firstOrNull { it.index == i }
+                        val t = if (item == null) {
+                            0f
+                        } else {
+                            val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                            val d = abs(item.offset + item.size / 2f - mid) / item.size
+                            (1f - d).coerceIn(0f, 1f)
+                        }
+                        val s = 0.714f + 0.286f * t
+                        scaleX = s
+                        scaleY = s
+                        alpha = 0.38f + 0.62f * t
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(labels[i % count], fontSize = 42.sp, color = Color.White)
             }
         }
     }

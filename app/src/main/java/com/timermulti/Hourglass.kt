@@ -2,16 +2,12 @@ package com.timermulti
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -30,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 // Ukuran gambar logo (area jam pasir saja) dan geometri dua ruang kaca, dalam piksel gambar asli.
@@ -131,6 +128,8 @@ private fun DrawScope.drawSand(
  * Jam pasir bergaya logo. Tinggi pasir = sisa waktu (fraction 1 = penuh di atas).
  * Saat timer baru dimulai, jam pasir berputar 180 derajat sekali lalu pasir mengalir.
  * Saat timer selesai, jam pasir terus berputar membalik sebagai tanda.
+ *
+ * Animasi hanya berjalan saat dibutuhkan (mengalir / selesai), supaya tidak membebani layar.
  */
 @Composable
 fun Hourglass(
@@ -143,36 +142,37 @@ fun Hourglass(
     val image: ImageBitmap = ImageBitmap.imageResource(R.drawable.logo_hourglass)
     val fresh = remember { state == TState.RUNNING && System.currentTimeMillis() - startedAt < 4000L }
     val flip = remember { Animatable(if (fresh) 0f else 180f) }
+    val ringAngle = remember { Animatable(0f) }
+    val phase = remember { mutableFloatStateOf(0f) }
     var flipping by remember { mutableStateOf(fresh) }
+    val ringing = state == TState.RINGING
+    val flowing = state == TState.RUNNING && !flipping
+
     LaunchedEffect(Unit) {
         if (fresh) {
             flip.animateTo(180f, tween(950, easing = FastOutSlowInEasing))
             flipping = false
         }
     }
-
-    val inf = rememberInfiniteTransition(label = "hourglass")
-    val ring by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            keyframes<Float> {
-                durationMillis = 2600
-                0f at 0
-                180f at 800 using FastOutSlowInEasing
-                180f at 1500
-                360f at 2300 using FastOutSlowInEasing
-                360f at 2600
+    LaunchedEffect(ringing) {
+        if (ringing) {
+            while (true) {
+                ringAngle.snapTo(0f)
+                ringAngle.animateTo(180f, tween(800, easing = FastOutSlowInEasing))
+                delay(700)
+                ringAngle.animateTo(360f, tween(800, easing = FastOutSlowInEasing))
+                delay(300)
             }
-        ),
-        label = "ring"
-    )
-    val phase by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 6f,
-        animationSpec = infiniteRepeatable(tween(350, easing = LinearEasing)),
-        label = "phase"
-    )
+        }
+    }
+    LaunchedEffect(flowing) {
+        if (flowing) {
+            while (true) {
+                delay(40)
+                phase.floatValue = (phase.floatValue + 0.6f) % 6f
+            }
+        }
+    }
 
     Canvas(modifier) {
         val w = size.width
@@ -182,10 +182,10 @@ fun Hourglass(
         val pad = 1.5f * sx
         val topPath = chamberPath(HG_TOP, sx, sy, pad)
         val botPath = chamberPath(HG_BOT, sx, sy, pad)
-        val ringing = state == TState.RINGING
         val pivot = Offset(w / 2f, h / 2f)
+        val rotation = if (ringing) ringAngle.value else flip.value
 
-        rotate(if (ringing) ring else flip.value, pivot) {
+        rotate(rotation, pivot) {
             drawImage(
                 image,
                 dstSize = IntSize(w.roundToInt(), h.roundToInt()),
@@ -194,10 +194,15 @@ fun Hourglass(
             // tutup pasir bawaan gambar dengan warna kartu, lalu gambar pasir yang bergerak
             drawPath(topPath, cardColor)
             drawPath(botPath, cardColor)
-            if (flipping || ringing) drawSand(0f, false, phase, topPath, botPath, sx, sy)
+            if (flipping || ringing) drawSand(0f, false, 0f, topPath, botPath, sx, sy)
         }
         if (!flipping && !ringing) {
-            drawSand(fraction.coerceIn(0f, 1f), state == TState.RUNNING, phase, topPath, botPath, sx, sy)
+            drawSand(
+                fraction.coerceIn(0f, 1f),
+                flowing,
+                if (flowing) phase.floatValue else 0f,
+                topPath, botPath, sx, sy
+            )
         }
     }
 }

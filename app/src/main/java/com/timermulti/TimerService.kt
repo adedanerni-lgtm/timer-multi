@@ -29,7 +29,10 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
 
-private const val CH_RUN = "timer_run_top"
+// Channel baru dengan importance HIGH (tanpa bunyi/getar): Android mengurutkan notifikasi
+// berdasarkan importance lebih dulu, baru waktu. Dengan HIGH, notifikasi timer berada di atas
+// notifikasi biasa (DEFAULT) walaupun yang lain lebih baru.
+private const val CH_RUN = "timer_run_high"
 private const val CH_RING = "timer_ring"
 private const val NOTIF_ID = 1
 
@@ -54,12 +57,14 @@ class TimerService : Service() {
         TimerStore.init(this)
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.deleteNotificationChannel("timer_run")
+        nm.deleteNotificationChannel("timer_run_top")
         nm.createNotificationChannel(
-            NotificationChannel(CH_RUN, "Timer berjalan", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            NotificationChannel(CH_RUN, "Timer berjalan", NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(null, null)
                 enableVibration(false)
                 enableLights(false)
                 setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
         )
         nm.createNotificationChannel(
@@ -194,10 +199,9 @@ class TimerService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            // Waktu "sekarang" di setiap pembaruan: sistem menganggap notifikasi ini paling baru,
-            // jadi selalu di urutan teratas di antara notifikasi biasa. Jamnya sendiri disembunyikan.
             .setWhen(System.currentTimeMillis())
             .setShowWhen(false)
             .setContentIntent(openApp())

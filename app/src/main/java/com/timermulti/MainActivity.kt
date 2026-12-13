@@ -9,6 +9,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -48,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -147,6 +150,8 @@ fun App() {
     var selected by remember { mutableStateOf(setOf<Long>()) }
     var showAdd by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var iconUnit by remember { mutableStateOf(IconStyle.showUnit(ctx)) }
+    var iconScale by remember { mutableIntStateOf(IconStyle.scale(ctx)) }
 
     var up by remember { mutableStateOf<UpState>(UpState.Idle) }
     var showUp by remember { mutableStateOf(false) }
@@ -409,6 +414,10 @@ fun App() {
 
     if (showSettings) {
         val promo = Promo.canPost(ctx)
+        val previewText = if (iconUnit) "44m" else "44"
+        val previewBmp = remember(previewText, iconScale) {
+            IconStyle.render(previewText, iconScale).asImageBitmap()
+        }
         AlertDialog(
             onDismissRequest = { showSettings = false },
             containerColor = CardBg,
@@ -429,6 +438,37 @@ fun App() {
                         Text("Getar", modifier = Modifier.weight(1f))
                         Switch(checked = settings.vibrate, onCheckedChange = { TimerStore.setSettings(settings.copy(vibrate = it)) })
                     }
+
+                    Text("Ikon status bar", color = Gray, modifier = Modifier.padding(top = 16.dp))
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Tampilkan satuan")
+                            Text("Huruf j, m, d di samping angka. Dimatikan: angka lebih besar.", color = Gray, fontSize = 12.sp)
+                        }
+                        Switch(checked = iconUnit, onCheckedChange = { iconUnit = it; IconStyle.setShowUnit(ctx, it) })
+                    }
+                    Text("Ukuran teks: $iconScale%", modifier = Modifier.padding(top = 8.dp))
+                    Slider(
+                        value = iconScale.toFloat(),
+                        onValueChange = { iconScale = it.toInt(); IconStyle.setScale(ctx, iconScale) },
+                        valueRange = 50f..100f
+                    )
+                    Row(
+                        Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF3A3A3F))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("08.59", color = Color.White, fontSize = 14.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Image(previewBmp, contentDescription = null, modifier = Modifier.size(22.dp))
+                    }
+                    Text(
+                        "Ukuran terbesar dibatasi kotak ikon dari sistem (100%).",
+                        color = Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)
+                    )
+
                     if (Build.VERSION.SDK_INT >= 36) {
                         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {

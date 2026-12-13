@@ -8,12 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Rect
-import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -29,9 +23,6 @@ import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
 
-// Channel baru dengan importance HIGH (tanpa bunyi/getar): Android mengurutkan notifikasi
-// berdasarkan importance lebih dulu, baru waktu. Dengan HIGH, notifikasi timer berada di atas
-// notifikasi biasa (DEFAULT) walaupun yang lain lebih baru.
 private const val CH_RUN = "timer_run_high"
 private const val CH_RING = "timer_ring"
 private const val NOTIF_ID = 1
@@ -41,7 +32,7 @@ class TimerService : Service() {
     private var player: MediaPlayer? = null
     private var ringing = false
     private var flip = false
-    private var lastIconText = ""
+    private var lastIconKey = ""
     private var lastIcon: IconCompat? = null
 
     private val tick = Runnable { refresh() }
@@ -142,34 +133,12 @@ class TimerService : Service() {
             .setContentTitle("Timer")
             .build()
 
-    /**
-     * Ikon status bar berupa teks sisa waktu (mis. "22j", "5m", "40d"). Teks diregangkan sampai
-     * memenuhi kotak ikon supaya sebesar mungkin.
-     */
-    private fun textIcon(text: String): IconCompat {
-        if (text == lastIconText) lastIcon?.let { return it }
-        val size = 96
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
-            textSize = 100f
-        }
-        val r = Rect()
-        p.getTextBounds(text, 0, text.length, r)
-        if (r.width() > 0 && r.height() > 0) {
-            val box = size - 4f
-            val sx = box / r.width()
-            val sy = minOf(box / r.height(), sx * 1.7f)
-            c.save()
-            c.translate(size / 2f, size / 2f)
-            c.scale(sx, sy)
-            c.drawText(text, -(r.left + r.width() / 2f), -(r.top + r.height() / 2f), p)
-            c.restore()
-        }
-        val icon = IconCompat.createWithBitmap(bmp)
-        lastIconText = text
+    /** Ikon status bar berisi teks sisa waktu; gambar di-cache selama teks dan ukuran sama. */
+    private fun textIcon(text: String, scale: Int): IconCompat {
+        val key = "$text|$scale"
+        if (key == lastIconKey) lastIcon?.let { return it }
+        val icon = IconCompat.createWithBitmap(IconStyle.render(text, scale))
+        lastIconKey = key
         lastIcon = icon
         return icon
     }
@@ -221,8 +190,10 @@ class TimerService : Service() {
                 putString("android.shortCriticalText", fmtShort(rem))
             })
         } else {
+            val label = fmtShort(rem).replace(" ", "")
+            val iconText = if (IconStyle.showUnit(this)) label else label.filter { it.isDigit() }
             b.setSmallIcon(
-                if (isRunning) textIcon(fmtShort(rem).replace(" ", ""))
+                if (isRunning) textIcon(iconText, IconStyle.scale(this))
                 else IconCompat.createWithResource(this, R.drawable.ic_hourglass_a)
             )
             b.setStyle(NotificationCompat.DecoratedCustomViewStyle())

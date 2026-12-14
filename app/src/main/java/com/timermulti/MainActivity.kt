@@ -1,13 +1,20 @@
 package com.timermulti
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -47,6 +55,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -129,6 +138,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Mengambil Uri suara dari hasil pemilih suara bawaan HP. */
+@Suppress("DEPRECATION")
+private fun pickedRingtone(data: Intent?): Uri? =
+    if (Build.VERSION.SDK_INT >= 33) {
+        data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri::class.java)
+    } else {
+        data?.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+    }
+
 @Composable
 fun App() {
     val ctx = LocalContext.current
@@ -153,17 +171,44 @@ fun App() {
     val chS = remember { mutableIntStateOf(plus1h.get(Calendar.HOUR_OF_DAY)) }
     val cmS = remember { mutableIntStateOf(plus1h.get(Calendar.MINUTE)) }
     var ver by remember { mutableIntStateOf(0) }
+    var nameText by remember { mutableStateOf("") }
 
     var menu by remember { mutableStateOf(false) }
     var editMode by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<Long>()) }
-    var showAdd by remember { mutableStateOf(false) }
+    var showPresetDialog by remember { mutableStateOf(false) }
+    var presetEditing by remember { mutableStateOf<Preset?>(null) }
+    var renameTarget by remember { mutableStateOf<TimerItem?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var iconUnit by remember { mutableStateOf(IconStyle.showUnit(ctx)) }
     var iconScale by remember { mutableIntStateOf(IconStyle.scale(ctx)) }
+    var soundTitle by remember { mutableStateOf(SoundPrefs.title(ctx)) }
+    var previewing by remember { mutableStateOf(false) }
 
     var up by remember { mutableStateOf<UpState>(UpState.Idle) }
     var showUp by remember { mutableStateOf(false) }
+
+    // Pemilih suara bawaan HP (alarm, nada dering, notifikasi)
+    val systemPicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK) {
+            val uri = pickedRingtone(r.data)
+            if (uri != null) {
+                SoundPrefs.set(ctx, uri, SoundPrefs.ringtoneTitle(ctx, uri))
+                soundTitle = SoundPrefs.title(ctx)
+            }
+        }
+    }
+    // Pemilih file suara dari memori HP
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) {
+            }
+            SoundPrefs.set(ctx, uri, SoundPrefs.displayName(ctx, uri))
+            soundTitle = SoundPrefs.title(ctx)
+        }
+    }
 
     fun checkUpdate() {
         scope.launch {
@@ -195,16 +240,19 @@ fun App() {
     LaunchedEffect(Unit) { checkUpdate() } // cek diam-diam saat aplikasi dibuka
 
     fun startNow() {
+        val name = nameText.trim().ifBlank { DEFAULT_NAME }
         if (mode == 0) {
             val total = ((hS.intValue * 60L + mS.intValue) * 60 + sS.intValue) * 1000
-            TimerStore.start(total, "Pengatur Waktu", false)
+            TimerStore.start(total, name, false)
         } else {
             val target = nextOccurrence(chS.intValue, cmS.intValue)
+            val at = "Sampai %02d.%02d".format(chS.intValue, cmS.intValue)
             TimerStore.start(
                 target - System.currentTimeMillis(),
-                "Sampai %02d.%02d".format(chS.intValue, cmS.intValue), true
+                if (name == DEFAULT_NAME) at else "$name · $at", true
             )
         }
+        nameText = ""
     }
 
     fun resetPicker() {
@@ -294,6 +342,16 @@ fun App() {
                 }
             }
             item {
+                OutlinedTextField(
+                    value = nameText,
+                    onValueChange = { nameText = it.take(30) },
+                    singleLine = true,
+                    label = { Text("Nama timer") },
+                    placeholder = { Text(DEFAULT_NAME) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+            item {
                 key(ver, mode) {
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -324,7 +382,7 @@ fun App() {
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                     )
                 }
-                items(timers, key = { it.id }) { TimerCard(it, now) }
+                items(timers, key = { it.id }) { t -> TimerCard(t, now) { renameTarget = t } }
             }
             item {
                 Row(
@@ -340,11 +398,11 @@ fun App() {
                             modifier = Modifier.clickable { editMode = false; selected = emptySet() })
                     } else {
                         Text("Tambah", color = Color(0xFFD9A3F0), fontSize = 14.sp,
-                            modifier = Modifier.clickable { showAdd = true })
+                            modifier = Modifier.clickable { presetEditing = null; showPresetDialog = true })
                     }
                 }
             }
-            items(presets, key = { it }) { p ->
+            items(presets, key = { it.id }) { p ->
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -353,25 +411,33 @@ fun App() {
                         .background(CardBg)
                         .clickable {
                             if (editMode) {
-                                selected = if (p in selected) selected - p else selected + p
+                                selected = if (p.id in selected) selected - p.id else selected + p.id
                             } else {
-                                val t = p / 1000
+                                val t = p.ms / 1000
                                 hS.intValue = (t / 3600).toInt().coerceAtMost(99)
                                 mS.intValue = ((t % 3600) / 60).toInt()
                                 sS.intValue = (t % 60).toInt()
+                                nameText = if (p.name == DEFAULT_NAME) "" else p.name
                                 mode = 0
                                 ver++
                             }
                         }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(start = 16.dp, top = 6.dp, bottom = 6.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (editMode) {
-                        Checkbox(checked = p in selected, onCheckedChange = null)
+                        Checkbox(checked = p.id in selected, onCheckedChange = null)
                         Spacer(Modifier.width(12.dp))
                     }
-                    Text("Pengatur Waktu", color = Color.White, modifier = Modifier.weight(1f))
-                    Text(fmtClock(p), color = Color.White)
+                    Text(p.name, color = Color.White, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+                    Text(fmtClock(p.ms), color = Color.White)
+                    if (editMode) {
+                        IconButton(onClick = { presetEditing = p; showPresetDialog = true }) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Ubah", tint = Color(0xFFD9A3F0))
+                        }
+                    } else {
+                        Spacer(Modifier.width(8.dp))
+                    }
                 }
             }
         }
@@ -394,30 +460,36 @@ fun App() {
         }
     }
 
-    if (showAdd) {
-        val ahS = remember { mutableIntStateOf(0) }
-        val amS = remember { mutableIntStateOf(15) }
-        val asS = remember { mutableIntStateOf(0) }
+    if (showPresetDialog) {
+        PresetDialog(
+            initial = presetEditing,
+            onDismiss = { showPresetDialog = false },
+            onSave = { ms, name ->
+                val e = presetEditing
+                if (e == null) TimerStore.addPreset(ms, name) else TimerStore.updatePreset(e.id, ms, name)
+                showPresetDialog = false
+            }
+        )
+    }
+
+    renameTarget?.let { t ->
+        var text by remember(t.id) { mutableStateOf(if (t.label == DEFAULT_NAME) "" else t.label) }
         AlertDialog(
-            onDismissRequest = { showAdd = false },
+            onDismissRequest = { renameTarget = null },
             containerColor = CardBg,
-            title = { Text("Tambahkan timer") },
+            title = { Text("Ubah nama timer") },
             text = {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    Wheel(100, ahS, width = 64.dp)
-                    Dot()
-                    Wheel(60, amS, width = 64.dp)
-                    Dot()
-                    Wheel(60, asS, width = 64.dp)
-                }
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(30) },
+                    singleLine = true,
+                    placeholder = { Text(DEFAULT_NAME) }
+                )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    TimerStore.addPreset(((ahS.intValue * 60L + amS.intValue) * 60 + asS.intValue) * 1000)
-                    showAdd = false
-                }) { Text("Selesai") }
+                TextButton(onClick = { TimerStore.rename(t.id, text); renameTarget = null }) { Text("Simpan") }
             },
-            dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Batalkan") } }
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Batalkan") } }
         )
     }
 
@@ -427,13 +499,76 @@ fun App() {
         val previewBmp = remember(previewText, iconScale) {
             IconStyle.render(previewText, iconScale).asImageBitmap()
         }
+        // Coba bunyikan suara yang dipilih selama 4 detik
+        LaunchedEffect(previewing) {
+            if (previewing) {
+                val uri = SoundPrefs.uri(ctx) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                val r = try {
+                    RingtoneManager.getRingtone(ctx, uri)
+                } catch (e: Exception) {
+                    null
+                }
+                try {
+                    try {
+                        r?.setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                    } catch (e: Exception) {
+                    }
+                    r?.play()
+                    delay(4000)
+                } finally {
+                    r?.stop()
+                    previewing = false
+                }
+            }
+        }
         AlertDialog(
             onDismissRequest = { showSettings = false },
             containerColor = CardBg,
             title = { Text("Pengaturan") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Durasi dering", color = Gray)
+                    Text("Suara alarm", color = Gray)
+                    Text(soundTitle, color = Color.White, modifier = Modifier.padding(top = 2.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        TextButton(onClick = {
+                            val i = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                putExtra(
+                                    RingtoneManager.EXTRA_RINGTONE_TYPE,
+                                    RingtoneManager.TYPE_ALARM or RingtoneManager.TYPE_RINGTONE or RingtoneManager.TYPE_NOTIFICATION
+                                )
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Pilih suara timer")
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                SoundPrefs.uri(ctx)?.let { putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, it) }
+                            }
+                            try {
+                                systemPicker.launch(i)
+                            } catch (e: Exception) {
+                            }
+                        }) { Text("Suara HP") }
+                        TextButton(onClick = {
+                            try {
+                                filePicker.launch(arrayOf("audio/*"))
+                            } catch (e: Exception) {
+                            }
+                        }) { Text("File di memori") }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        TextButton(onClick = {
+                            SoundPrefs.clear(ctx)
+                            soundTitle = SoundPrefs.title(ctx)
+                        }) { Text("Pakai bawaan") }
+                        TextButton(onClick = { previewing = !previewing }) {
+                            Text(if (previewing) "Hentikan" else "Coba bunyikan")
+                        }
+                    }
+
+                    Text("Durasi dering", color = Gray, modifier = Modifier.padding(top = 12.dp))
                     listOf(60 to "1 menit", 180 to "3 menit", 300 to "5 menit", 600 to "10 menit").forEach { (sec, lbl) ->
                         Row(
                             Modifier.fillMaxWidth().clickable { TimerStore.setSettings(settings.copy(ringSeconds = sec)) },
@@ -538,6 +673,47 @@ fun App() {
     }
 }
 
+/** Dialog menambah atau mengubah timer favorit (nama + durasi). */
+@Composable
+fun PresetDialog(initial: Preset?, onDismiss: () -> Unit, onSave: (Long, String) -> Unit) {
+    var name by remember { mutableStateOf(if (initial == null || initial.name == DEFAULT_NAME) "" else initial.name) }
+    val startMs = initial?.ms ?: 900_000L
+    val hS = remember { mutableIntStateOf((startMs / 3_600_000L).toInt().coerceAtMost(99)) }
+    val mS = remember { mutableIntStateOf(((startMs % 3_600_000L) / 60_000L).toInt()) }
+    val sS = remember { mutableIntStateOf(((startMs % 60_000L) / 1000L).toInt()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardBg,
+        title = { Text(if (initial == null) "Tambahkan timer" else "Ubah timer") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(30) },
+                    singleLine = true,
+                    label = { Text("Nama timer") },
+                    placeholder = { Text(DEFAULT_NAME) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Wheel(100, hS, width = 64.dp)
+                    Dot()
+                    Wheel(60, mS, width = 64.dp)
+                    Dot()
+                    Wheel(60, sS, width = 64.dp)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onSave(((hS.intValue * 60L + mS.intValue) * 60 + sS.intValue) * 1000, name)
+            }) { Text("Simpan") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batalkan") } }
+    )
+}
+
 /** Teks "Berbunyi dalam ..." dipisah supaya perubahan jam/menit hanya menyusun ulang bagian kecil ini. */
 @Composable
 fun ClockHint(chS: MutableIntState, cmS: MutableIntState, now: Long) {
@@ -555,7 +731,7 @@ fun Dot() {
 }
 
 @Composable
-fun TimerCard(t: TimerItem, now: Long) {
+fun TimerCard(t: TimerItem, now: Long, onRename: () -> Unit) {
     val rem = t.remaining(now)
     Row(
         Modifier
@@ -583,10 +759,18 @@ fun TimerCard(t: TimerItem, now: Long) {
                 color = if (t.state == TState.PAUSED) Gray else Color.White,
                 fontSize = 28.sp
             )
-            Text(
-                if (t.state == TState.PAUSED) "${t.label} · dijeda" else t.label,
-                color = Gray, fontSize = 13.sp
-            )
+            // Ketuk nama untuk mengganti nama timer yang sedang berjalan
+            Row(
+                Modifier.clickable(onClick = onRename).padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (t.state == TState.PAUSED) "${t.label} · dijeda" else t.label,
+                    color = Gray, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Filled.Edit, contentDescription = "Ubah nama", tint = Gray, modifier = Modifier.size(13.dp))
+            }
         }
         if (t.state == TState.RINGING) {
             Button(onClick = { TimerStore.dismissRinging() }) { Text("Hentikan") }

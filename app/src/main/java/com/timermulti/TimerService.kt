@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -160,7 +161,13 @@ class TimerService : Service() {
         val isRunning = primary.state == TState.RUNNING
         val promo = Build.VERSION.SDK_INT >= 36 && Promo.canPost(this) != false
         val sub = if (active.size > 1) "${active.size} timer aktif" else ""
-        val statusText = if (isRunning) "Timer berjalan..." else "Timer dijeda"
+        // Nama timer ikut tampil di notifikasi kalau sudah diganti.
+        val named = primary.label != DEFAULT_NAME
+        val statusText = if (isRunning) {
+            if (named) "${primary.label} · berjalan" else "Timer berjalan..."
+        } else {
+            if (named) "${primary.label} · dijeda" else "Timer dijeda"
+        }
 
         val b = NotificationCompat.Builder(this, CH_RUN)
             .setContentTitle(fmtClock(rem))
@@ -231,25 +238,43 @@ class TimerService : Service() {
         }
     }
 
-    private fun startRing() {
-        try {
-            val uri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            player = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(this@TimerService, uri)
-                isLooping = true
-                setWakeMode(this@TimerService, PowerManager.PARTIAL_WAKE_LOCK)
-                prepare()
-                start()
-            }
+    private fun tryPlay(uri: Uri?): MediaPlayer? {
+        if (uri == null) return null
+        val mp = MediaPlayer()
+        return try {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+            )
+            mp.setDataSource(this, uri)
+            mp.isLooping = true
+            mp.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK)
+            mp.prepare()
+            mp.start()
+            mp
         } catch (e: Exception) {
+            try {
+                mp.release()
+            } catch (e2: Exception) {
+            }
+            null
+        }
+    }
+
+    private fun startRing() {
+        // Urutan: suara pilihan pengguna -> alarm bawaan HP -> nada dering bawaan.
+        // Kalau file pilihan hilang atau tidak bisa dibuka, otomatis pindah ke berikutnya.
+        val candidates = listOf(
+            SoundPrefs.uri(this),
+            RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        )
+        for (u in candidates) {
+            player = tryPlay(u)
+            if (player != null) break
         }
         if (TimerStore.settings.value.vibrate) {
             try {

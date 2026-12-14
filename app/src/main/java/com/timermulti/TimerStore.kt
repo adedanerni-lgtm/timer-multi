@@ -18,8 +18,8 @@ object TimerStore {
     private val _timers = MutableStateFlow<List<TimerItem>>(emptyList())
     val timers: StateFlow<List<TimerItem>> get() = _timers
 
-    private val _presets = MutableStateFlow<List<Long>>(emptyList())
-    val presets: StateFlow<List<Long>> get() = _presets
+    private val _presets = MutableStateFlow<List<Preset>>(emptyList())
+    val presets: StateFlow<List<Preset>> get() = _presets
 
     private val _settings = MutableStateFlow(AppSettings())
     val settings: StateFlow<AppSettings> get() = _settings
@@ -57,12 +57,24 @@ object TimerStore {
         emptyList()
     }
 
-    private fun readPresets(): List<Long> = try {
+    /** Membaca daftar timer favorit; format lama (hanya angka durasi) otomatis diubah. */
+    private fun readPresets(): List<Preset> = try {
         if (!prefs.contains("presets")) {
-            listOf(3 * 3600_000L, 25 * 60_000L, 9 * 60_000L)
+            listOf(
+                Preset(1L, 3 * 3600_000L, DEFAULT_NAME),
+                Preset(2L, 25 * 60_000L, DEFAULT_NAME),
+                Preset(3L, 9 * 60_000L, DEFAULT_NAME)
+            )
         } else {
             val arr = JSONArray(prefs.getString("presets", "[]"))
-            (0 until arr.length()).map { arr.getLong(it) }
+            (0 until arr.length()).map { i ->
+                val o = arr.opt(i)
+                if (o is JSONObject) {
+                    Preset(o.getLong("id"), o.getLong("ms"), o.optString("name", DEFAULT_NAME).ifBlank { DEFAULT_NAME })
+                } else {
+                    Preset(System.currentTimeMillis() + i, arr.getLong(i), DEFAULT_NAME)
+                }
+            }
         }
     } catch (e: Exception) {
         emptyList()
@@ -83,10 +95,12 @@ object TimerStore {
         prefs.edit().putString("timers", arr.toString()).apply()
     }
 
-    private fun setPresets(list: List<Long>) {
+    private fun setPresets(list: List<Preset>) {
         _presets.value = list
         val arr = JSONArray()
-        list.forEach { arr.put(it) }
+        list.forEach {
+            arr.put(JSONObject().put("id", it.id).put("ms", it.ms).put("name", it.name))
+        }
         prefs.edit().putString("presets", arr.toString()).apply()
     }
 
@@ -96,13 +110,21 @@ object TimerStore {
     }
 
     // ---------- presets ----------
-    fun addPreset(ms: Long) {
-        if (ms <= 0 || _presets.value.contains(ms)) return
-        setPresets(_presets.value + ms)
+    fun addPreset(ms: Long, name: String) {
+        if (ms <= 0) return
+        val n = name.trim().ifBlank { DEFAULT_NAME }
+        if (_presets.value.any { it.ms == ms && it.name == n }) return
+        setPresets(_presets.value + Preset(System.currentTimeMillis(), ms, n))
     }
 
-    fun removePresets(items: Set<Long>) {
-        setPresets(_presets.value.filterNot { it in items })
+    fun updatePreset(id: Long, ms: Long, name: String) {
+        if (ms <= 0) return
+        val n = name.trim().ifBlank { DEFAULT_NAME }
+        setPresets(_presets.value.map { if (it.id == id) it.copy(ms = ms, name = n) else it })
+    }
+
+    fun removePresets(ids: Set<Long>) {
+        setPresets(_presets.value.filterNot { it.id in ids })
     }
 
     // ---------- timers ----------
@@ -119,6 +141,13 @@ object TimerStore {
         val t = TimerItem(now, label, totalMs, TState.RUNNING, now + totalMs, 0L, clock)
         setTimers(_timers.value + t)
         schedule(t)
+        poke()
+    }
+
+    @Synchronized
+    fun rename(id: Long, name: String) {
+        val t = find(id) ?: return
+        replace(t.copy(label = name.trim().ifBlank { DEFAULT_NAME }))
         poke()
     }
 

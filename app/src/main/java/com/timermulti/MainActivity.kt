@@ -18,6 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -26,9 +27,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -41,11 +44,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -61,8 +67,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.collectAsState
@@ -79,9 +85,13 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -98,15 +108,6 @@ import kotlinx.coroutines.withContext
 import java.util.Calendar
 import kotlin.math.abs
 
-// Warna diambil dari logo baru: latar ungu sangat gelap dan ungu terang.
-val Accent = Color(0xFFA33FE8)
-val BgCenter = Color(0xFF211333)
-val BgEdge = Color(0xFF150B23)
-val CardBg = Color(0xFF2A1A3E)
-val Chip = Color(0xFF3D2A55)
-val Dim = Color(0xFF6A5A80)
-val Gray = Color(0xFFB3A6C7)
-
 sealed interface UpState {
     object Idle : UpState
     object Checking : UpState
@@ -116,13 +117,20 @@ sealed interface UpState {
     data class Error(val msg: String) : UpState
 }
 
+/** Warna status bar dan tombol navigasi mengikuti gaya (ikon gelap untuk gaya terang). */
+fun applyBars(a: ComponentActivity, ui: UiTheme) {
+    val style = if (ui.dark) {
+        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+    } else {
+        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+    }
+    a.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
+        applyBars(this, themeById(UiPrefs.get(this)))
         TimerStore.init(this)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -130,11 +138,7 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         TimerStore.poke()
-        setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(primary = Accent, background = BgEdge, surface = CardBg)
-            ) { App() }
-        }
+        setContent { App() }
     }
 }
 
@@ -149,6 +153,22 @@ private fun pickedRingtone(data: Intent?): Uri? =
 
 @Composable
 fun App() {
+    val ctx = LocalContext.current
+    var themeId by remember { mutableIntStateOf(UiPrefs.get(ctx)) }
+    val ui = themeById(themeId)
+    LaunchedEffect(ui.id) { (ctx as? ComponentActivity)?.let { applyBars(it, ui) } }
+    MaterialTheme(colorScheme = schemeFor(ui)) {
+        CompositionLocalProvider(LocalUi provides ui) {
+            AppBody(ui) { id ->
+                themeId = id
+                UiPrefs.set(ctx, id)
+            }
+        }
+    }
+}
+
+@Composable
+fun AppBody(ui: UiTheme, onTheme: (Int) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val timers by TimerStore.timers.collectAsState()
@@ -171,6 +191,7 @@ fun App() {
     val chS = remember { mutableIntStateOf(plus1h.get(Calendar.HOUR_OF_DAY)) }
     val cmS = remember { mutableIntStateOf(plus1h.get(Calendar.MINUTE)) }
     var ver by remember { mutableIntStateOf(0) }
+    // Nama dari timer favorit yang dipilih (tidak ada kolom nama di layar depan).
     var nameText by remember { mutableStateOf("") }
 
     var menu by remember { mutableStateOf(false) }
@@ -263,25 +284,37 @@ fun App() {
             chS.intValue = c.get(Calendar.HOUR_OF_DAY)
             cmS.intValue = c.get(Calendar.MINUTE)
         }
+        nameText = ""
         ver++
     }
 
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.radialGradient(listOf(BgCenter, BgEdge), radius = 1500f))
+            .background(ui.bgBase)
+            .drawBehind {
+                ui.bgGlow?.let { g ->
+                    drawRect(
+                        Brush.radialGradient(
+                            listOf(g.copy(alpha = 0.55f), Color.Transparent),
+                            center = Offset(size.width * 0.62f, size.height * 0.42f),
+                            radius = size.maxDimension * 0.75f
+                        )
+                    )
+                }
+            }
             .systemBarsPadding()
     ) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 130.dp)) {
             item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Pengatur Waktu", color = Color.White, fontSize = 20.sp,
-                        fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f).padding(start = 12.dp)
+                        "Pengatur Waktu", color = ui.onBg, fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 12.dp)
                     )
                     Box {
                         IconButton(onClick = { menu = true }) {
-                            Icon(Icons.Filled.MoreVert, null, tint = Color.White)
+                            Icon(Icons.Filled.MoreVert, null, tint = ui.onBg)
                         }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             DropdownMenuItem(text = { Text("Edit") }, onClick = {
@@ -306,83 +339,57 @@ fun App() {
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF45206F))
+                            .background(ui.bannerBg)
                             .clickable { showUp = true }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Pembaruan tersedia (build ${upAvail.info.build})", color = Color.White, modifier = Modifier.weight(1f))
-                        Text("Perbarui", color = Color(0xFFD9A3F0), fontWeight = FontWeight.Medium)
+                        Text("Pembaruan tersedia (build ${upAvail.info.build})", color = ui.bannerFg, modifier = Modifier.weight(1f))
+                        Text("Perbarui", color = ui.bannerFg, fontWeight = FontWeight.Bold)
                     }
                 }
             }
             item {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    listOf("Durasi", "Sampai jam").forEachIndexed { i, t ->
-                        Text(
-                            t,
-                            color = if (mode == i) Color.White else Gray,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(if (mode == i) Accent else CardBg)
-                                .clickable { mode = i }
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(
-                        "Reset",
-                        color = Color(0xFFFF8FA8),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(CardBg)
-                            .clickable { resetPicker() }
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                    )
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Segmented(listOf("Durasi", "Sampai jam"), mode, ui) { mode = it }
+                    Spacer(Modifier.weight(1f))
+                    ResetPill(ui) { resetPicker() }
                 }
             }
             item {
-                OutlinedTextField(
-                    value = nameText,
-                    onValueChange = { nameText = it.take(30) },
-                    singleLine = true,
-                    label = { Text("Nama timer") },
-                    placeholder = { Text(DEFAULT_NAME) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
-                )
-            }
-            item {
-                key(ver, mode) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (mode == 0) {
-                            Wheel(100, hS)
-                            Dot()
-                            Wheel(60, mS)
-                            Dot()
-                            Wheel(60, sS)
-                        } else {
-                            Wheel(24, chS)
-                            Dot()
-                            Wheel(60, cmS)
-                        }
+                key(ver, mode, ui.id) {
+                    if (ui.ring) {
+                        RingPicker(ui, mode, hS, mS, sS, chS, cmS)
+                    } else {
+                        CapsulePicker(ui, mode, hS, mS, sS, chS, cmS)
                     }
                 }
                 if (mode == 1) {
                     ClockHint(chS, cmS, now)
                 }
+                if (nameText.isNotBlank()) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { nameText = "" }.padding(horizontal = 20.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Nama: $nameText", color = ui.secondary, fontSize = 13.sp)
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Filled.Close, contentDescription = "Hapus nama", tint = ui.secondary, modifier = Modifier.size(14.dp))
+                    }
+                }
             }
             if (timers.isNotEmpty()) {
                 item {
                     Text(
-                        "Timer aktif", color = Gray, fontSize = 14.sp,
+                        "Timer aktif", color = ui.secondary, fontSize = 14.sp,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                     )
                 }
-                items(timers, key = { it.id }) { t -> TimerCard(t, now) { renameTarget = t } }
+                items(timers, key = { it.id }) { t -> TimerCard(t, now, ui) { renameTarget = t } }
             }
             item {
                 Row(
@@ -390,15 +397,21 @@ fun App() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Timer yang sering digunakan", color = Gray, fontSize = 14.sp,
+                        "Timer yang sering digunakan", color = ui.secondary, fontSize = 14.sp,
                         modifier = Modifier.weight(1f)
                     )
                     if (editMode) {
-                        Text("Batalkan", color = Color(0xFFD9A3F0), fontSize = 14.sp,
+                        Text("Batalkan", color = ui.accent, fontSize = 14.sp, fontWeight = FontWeight.Medium,
                             modifier = Modifier.clickable { editMode = false; selected = emptySet() })
                     } else {
-                        Text("Tambah", color = Color(0xFFD9A3F0), fontSize = 14.sp,
-                            modifier = Modifier.clickable { presetEditing = null; showPresetDialog = true })
+                        Row(
+                            Modifier.clickable { presetEditing = null; showPresetDialog = true },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Filled.Add, null, tint = ui.accent, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(2.dp))
+                            Text("Tambah", color = ui.accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }
@@ -407,8 +420,7 @@ fun App() {
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(CardBg)
+                        .card(ui, 16.dp)
                         .clickable {
                             if (editMode) {
                                 selected = if (p.id in selected) selected - p.id else selected + p.id
@@ -428,12 +440,18 @@ fun App() {
                     if (editMode) {
                         Checkbox(checked = p.id in selected, onCheckedChange = null)
                         Spacer(Modifier.width(12.dp))
+                    } else {
+                        Icon(Icons.Outlined.Schedule, null, tint = ui.secondary, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(12.dp))
                     }
-                    Text(p.name, color = Color.White, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
-                    Text(fmtClock(p.ms), color = Color.White)
+                    Text(
+                        p.name, color = ui.onBg, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f).padding(vertical = 8.dp)
+                    )
+                    Text(fmtClock(p.ms), color = ui.onBg)
                     if (editMode) {
                         IconButton(onClick = { presetEditing = p; showPresetDialog = true }) {
-                            Icon(Icons.Filled.Edit, contentDescription = "Ubah", tint = Color(0xFFD9A3F0))
+                            Icon(Icons.Filled.Edit, contentDescription = "Ubah", tint = ui.accent)
                         }
                     } else {
                         Spacer(Modifier.width(8.dp))
@@ -453,9 +471,14 @@ fun App() {
                 ) { Text("Hapus (${selected.size})") }
             } else {
                 Box(
-                    Modifier.size(64.dp).clip(CircleShape).background(Accent).clickable { startNow() },
+                    Modifier
+                        .size(66.dp)
+                        .shadow(16.dp, CircleShape, clip = false, ambientColor = ui.accent, spotColor = ui.accent)
+                        .clip(CircleShape)
+                        .background(ui.accentBrush)
+                        .clickable { startNow() },
                     contentAlignment = Alignment.Center
-                ) { Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(34.dp)) }
+                ) { Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(36.dp)) }
             }
         }
     }
@@ -476,7 +499,7 @@ fun App() {
         var text by remember(t.id) { mutableStateOf(if (t.label == DEFAULT_NAME) "" else t.label) }
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            containerColor = CardBg,
+            containerColor = ui.cardBg,
             title = { Text("Ubah nama timer") },
             text = {
                 OutlinedTextField(
@@ -528,12 +551,26 @@ fun App() {
         }
         AlertDialog(
             onDismissRequest = { showSettings = false },
-            containerColor = CardBg,
+            containerColor = ui.cardBg,
             title = { Text("Pengaturan") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Suara alarm", color = Gray)
-                    Text(soundTitle, color = Color.White, modifier = Modifier.padding(top = 2.dp))
+                    Text("Gaya tampilan", color = ui.secondary)
+                    ALL_THEMES.forEach { th ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onTheme(th.id) },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = ui.id == th.id, onClick = { onTheme(th.id) })
+                            Column(Modifier.padding(vertical = 4.dp)) {
+                                Text(th.name)
+                                Text(th.desc, color = ui.secondary, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    Text("Suara alarm", color = ui.secondary, modifier = Modifier.padding(top = 16.dp))
+                    Text(soundTitle, modifier = Modifier.padding(top = 2.dp))
                     Row(Modifier.fillMaxWidth()) {
                         TextButton(onClick = {
                             val i = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
@@ -568,7 +605,7 @@ fun App() {
                         }
                     }
 
-                    Text("Durasi dering", color = Gray, modifier = Modifier.padding(top = 12.dp))
+                    Text("Durasi dering", color = ui.secondary, modifier = Modifier.padding(top = 12.dp))
                     listOf(60 to "1 menit", 180 to "3 menit", 300 to "5 menit", 600 to "10 menit").forEach { (sec, lbl) ->
                         Row(
                             Modifier.fillMaxWidth().clickable { TimerStore.setSettings(settings.copy(ringSeconds = sec)) },
@@ -583,11 +620,11 @@ fun App() {
                         Switch(checked = settings.vibrate, onCheckedChange = { TimerStore.setSettings(settings.copy(vibrate = it)) })
                     }
 
-                    Text("Ikon status bar", color = Gray, modifier = Modifier.padding(top = 16.dp))
+                    Text("Ikon status bar", color = ui.secondary, modifier = Modifier.padding(top = 16.dp))
                     Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Tampilkan satuan")
-                            Text("Huruf j, m, d di samping angka. Dimatikan: angka lebih besar.", color = Gray, fontSize = 12.sp)
+                            Text("Huruf j, m, d di samping angka. Dimatikan: angka lebih besar.", color = ui.secondary, fontSize = 12.sp)
                         }
                         Switch(checked = iconUnit, onCheckedChange = { iconUnit = it; IconStyle.setShowUnit(ctx, it) })
                     }
@@ -600,7 +637,7 @@ fun App() {
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Chip)
+                            .background(Color(0xFF3A3A44))
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -610,7 +647,7 @@ fun App() {
                     }
                     Text(
                         "Ukuran terbesar dibatasi kotak ikon dari sistem (100%).",
-                        color = Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)
+                        color = ui.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)
                     )
 
                     if (Build.VERSION.SDK_INT >= 36) {
@@ -619,7 +656,7 @@ fun App() {
                                 Text("Chip di status bar")
                                 Text(
                                     if (promo == false) "Nonaktif, ketuk Atur lalu aktifkan" else "Aktif",
-                                    color = Gray, fontSize = 12.sp
+                                    color = ui.secondary, fontSize = 12.sp
                                 )
                             }
                             TextButton(onClick = { Promo.openSettings(ctx) }) { Text("Atur") }
@@ -627,7 +664,7 @@ fun App() {
                     }
                     Text(
                         "Versi: build ${Updater.currentBuild(ctx)}",
-                        color = Gray, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)
+                        color = ui.secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 12.dp)
                     )
                 }
             },
@@ -639,11 +676,11 @@ fun App() {
         val u = up
         AlertDialog(
             onDismissRequest = { if (u !is UpState.Downloading) showUp = false },
-            containerColor = CardBg,
+            containerColor = ui.cardBg,
             title = { Text("Pembaruan aplikasi") },
             text = {
                 Column {
-                    Text("Versi terpasang: build ${Updater.currentBuild(ctx)}", color = Gray)
+                    Text("Versi terpasang: build ${Updater.currentBuild(ctx)}", color = ui.secondary)
                     Spacer(Modifier.height(10.dp))
                     when (u) {
                         is UpState.Checking -> Text("Memeriksa pembaruan...")
@@ -673,9 +710,131 @@ fun App() {
     }
 }
 
+/** Pilihan Durasi / Sampai jam dalam satu wadah. */
+@Composable
+fun Segmented(options: List<String>, selected: Int, ui: UiTheme, onSelect: (Int) -> Unit) {
+    val shape = RoundedCornerShape(26.dp)
+    Row(
+        Modifier
+            .clip(shape)
+            .background(ui.segBg)
+            .border(1.dp, ui.segBorder, shape)
+            .padding(3.dp)
+    ) {
+        options.forEachIndexed { i, t ->
+            val sel = i == selected
+            Text(
+                t,
+                color = if (sel) Color.White else ui.secondary,
+                fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(23.dp))
+                    .then(if (sel) Modifier.background(ui.accentBrush) else Modifier)
+                    .clickable { onSelect(i) }
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun ResetPill(ui: UiTheme, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(24.dp)
+    Row(
+        Modifier
+            .clip(shape)
+            .background(ui.resetBg)
+            .border(1.dp, ui.resetBorder, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Filled.Refresh, contentDescription = null, tint = ui.resetFg, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Reset", color = ui.resetFg, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** Gaya gelap: tiga roda dengan sorotan kapsul kaca di baris tengah. */
+@Composable
+fun CapsulePicker(
+    ui: UiTheme, mode: Int,
+    hS: MutableIntState, mS: MutableIntState, sS: MutableIntState,
+    chS: MutableIntState, cmS: MutableIntState
+) {
+    val capsule = RoundedCornerShape(34.dp)
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .height(68.dp)
+                .clip(capsule)
+                .background(ui.hiBg)
+                .border(1.dp, ui.hiBorder, capsule)
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (mode == 0) {
+                Wheel(100, hS)
+                Sep()
+                Wheel(60, mS)
+                Sep()
+                Wheel(60, sS)
+            } else {
+                Wheel(24, chS)
+                Sep()
+                Wheel(60, cmS)
+            }
+        }
+    }
+}
+
+/** Gaya terang: roda di dalam lingkaran bercincin gradasi, dengan label jam, menit, detik. */
+@Composable
+fun RingPicker(
+    ui: UiTheme, mode: Int,
+    hS: MutableIntState, mS: MutableIntState, sS: MutableIntState,
+    chS: MutableIntState, cmS: MutableIntState
+) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .fillMaxWidth(0.8f)
+                .aspectRatio(1f)
+                .drawBehind {
+                    val stroke = 11.dp.toPx()
+                    val r = size.minDimension / 2f - stroke / 2f - 6.dp.toPx()
+                    drawCircle(color = ui.accentB.copy(alpha = 0.10f), radius = r + stroke * 1.3f)
+                    drawCircle(
+                        brush = Brush.sweepGradient(listOf(ui.accentA, ui.accentB, ui.accentA)),
+                        radius = r,
+                        style = Stroke(width = stroke)
+                    )
+                    drawCircle(color = ui.cardBg, radius = r - stroke / 2f - 5.dp.toPx())
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (mode == 0) {
+                    Wheel(100, hS, width = 62.dp, label = "jam")
+                    Sep()
+                    Wheel(60, mS, width = 62.dp, label = "menit")
+                    Sep()
+                    Wheel(60, sS, width = 62.dp, label = "detik")
+                } else {
+                    Wheel(24, chS, width = 74.dp, label = "jam")
+                    Sep()
+                    Wheel(60, cmS, width = 74.dp, label = "menit")
+                }
+            }
+        }
+    }
+}
+
 /** Dialog menambah atau mengubah timer favorit (nama + durasi). */
 @Composable
 fun PresetDialog(initial: Preset?, onDismiss: () -> Unit, onSave: (Long, String) -> Unit) {
+    val ui = LocalUi.current
     var name by remember { mutableStateOf(if (initial == null || initial.name == DEFAULT_NAME) "" else initial.name) }
     val startMs = initial?.ms ?: 900_000L
     val hS = remember { mutableIntStateOf((startMs / 3_600_000L).toInt().coerceAtMost(99)) }
@@ -683,7 +842,7 @@ fun PresetDialog(initial: Preset?, onDismiss: () -> Unit, onSave: (Long, String)
     val sS = remember { mutableIntStateOf(((startMs % 60_000L) / 1000L).toInt()) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = CardBg,
+        containerColor = ui.cardBg,
         title = { Text(if (initial == null) "Tambahkan timer" else "Ubah timer") },
         text = {
             Column {
@@ -698,9 +857,9 @@ fun PresetDialog(initial: Preset?, onDismiss: () -> Unit, onSave: (Long, String)
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                     Wheel(100, hS, width = 64.dp)
-                    Dot()
+                    Sep()
                     Wheel(60, mS, width = 64.dp)
-                    Dot()
+                    Sep()
                     Wheel(60, sS, width = 64.dp)
                 }
             }
@@ -717,28 +876,32 @@ fun PresetDialog(initial: Preset?, onDismiss: () -> Unit, onSave: (Long, String)
 /** Teks "Berbunyi dalam ..." dipisah supaya perubahan jam/menit hanya menyusun ulang bagian kecil ini. */
 @Composable
 fun ClockHint(chS: MutableIntState, cmS: MutableIntState, now: Long) {
+    val ui = LocalUi.current
     Text(
         "Berbunyi dalam " + fmtHuman(nextOccurrence(chS.intValue, cmS.intValue, now) - now),
-        color = Gray, fontSize = 15.sp,
+        color = ui.secondary, fontSize = 15.sp,
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
         textAlign = TextAlign.Center
     )
 }
 
 @Composable
-fun Dot() {
-    Text("·", color = Color.White, fontSize = 36.sp, modifier = Modifier.padding(horizontal = 2.dp))
+fun Sep() {
+    val ui = LocalUi.current
+    Text(
+        ":", color = ui.onBg.copy(alpha = 0.85f), fontSize = 34.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(horizontal = 3.dp)
+    )
 }
 
 @Composable
-fun TimerCard(t: TimerItem, now: Long, onRename: () -> Unit) {
+fun TimerCard(t: TimerItem, now: Long, ui: UiTheme, onRename: () -> Unit) {
     val rem = t.remaining(now)
     Row(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 5.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(CardBg)
+            .card(ui, 20.dp)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -749,15 +912,15 @@ fun TimerCard(t: TimerItem, now: Long, onRename: () -> Unit) {
             fraction = frac,
             state = t.state,
             startedAt = t.id,
-            cardColor = CardBg,
+            cardColor = ui.cardBg,
             modifier = Modifier.size(width = 44.dp, height = 63.dp)
         )
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                if (t.state == TState.RINGING) "Selesai" else fmtClock(rem),
-                color = if (t.state == TState.PAUSED) Gray else Color.White,
-                fontSize = 28.sp
+                if (t.state == TState.RINGING) "Selesai" else fmtColon(rem),
+                color = if (t.state == TState.PAUSED) ui.secondary else ui.onBg,
+                fontSize = 28.sp, fontWeight = FontWeight.Bold
             )
             // Ketuk nama untuk mengganti nama timer yang sedang berjalan
             Row(
@@ -766,18 +929,22 @@ fun TimerCard(t: TimerItem, now: Long, onRename: () -> Unit) {
             ) {
                 Text(
                     if (t.state == TState.PAUSED) "${t.label} · dijeda" else t.label,
-                    color = Gray, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false)
+                    color = ui.secondary, fontSize = 13.sp, modifier = Modifier.weight(1f, fill = false)
                 )
                 Spacer(Modifier.width(4.dp))
-                Icon(Icons.Filled.Edit, contentDescription = "Ubah nama", tint = Gray, modifier = Modifier.size(13.dp))
+                Icon(Icons.Filled.Edit, contentDescription = "Ubah nama", tint = ui.secondary, modifier = Modifier.size(13.dp))
             }
         }
         if (t.state == TState.RINGING) {
             Button(onClick = { TimerStore.dismissRinging() }) { Text("Hentikan") }
         } else {
-            IconButton(
-                onClick = { if (t.state == TState.RUNNING) TimerStore.pause(t.id) else TimerStore.resume(t.id) },
-                modifier = Modifier.size(44.dp).background(Accent, CircleShape)
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(ui.accentBrush)
+                    .clickable { if (t.state == TState.RUNNING) TimerStore.pause(t.id) else TimerStore.resume(t.id) },
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     if (t.state == TState.RUNNING) Icons.Filled.Pause else Icons.Filled.PlayArrow,
@@ -785,10 +952,15 @@ fun TimerCard(t: TimerItem, now: Long, onRename: () -> Unit) {
                 )
             }
             Spacer(Modifier.width(8.dp))
-            IconButton(
-                onClick = { TimerStore.cancel(t.id) },
-                modifier = Modifier.size(44.dp).background(Chip, CircleShape)
-            ) { Icon(Icons.Filled.Close, null, tint = Color.White) }
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(ui.chip)
+                    .border(1.dp, ui.cardBorder, CircleShape)
+                    .clickable { TimerStore.cancel(t.id) },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Filled.Close, null, tint = ui.onBg) }
         }
     }
 }
@@ -800,14 +972,17 @@ fun TimerCard(t: TimerItem, now: Long, onRename: () -> Unit) {
  *  - teks dibuat sekali di awal,
  *  - nilai terpilih ditulis ke state yang tidak dibaca saat penyusunan, jadi layar utama tidak
  *    ikut disusun ulang pada setiap angka yang lewat.
+ * label (opsional) adalah tulisan kecil di bawah angka tengah, mis. "jam".
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun Wheel(
     count: Int,
     value: MutableIntState,
-    width: Dp = 88.dp
+    width: Dp = 88.dp,
+    label: String? = null
 ) {
+    val ui = LocalUi.current
     val itemH = 56.dp
     val itemPx = with(LocalDensity.current) { itemH.toPx() }
     val initial = remember { Snapshot.withoutReadObservation { value.intValue } }
@@ -821,31 +996,39 @@ fun Wheel(
         }.distinctUntilChanged().collect { value.intValue = ((it % count) + count) % count }
     }
 
-    LazyColumn(state = state, flingBehavior = fling, modifier = Modifier.width(width).height(itemH * 3)) {
-        items(count * 1000) { i ->
-            Box(
-                Modifier
-                    .height(itemH)
-                    .width(width)
-                    .graphicsLayer {
-                        val info = state.layoutInfo
-                        val item = info.visibleItemsInfo.firstOrNull { it.index == i }
-                        val t = if (item == null) {
-                            0f
-                        } else {
-                            val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2f
-                            val d = abs(item.offset + item.size / 2f - mid) / item.size
-                            (1f - d).coerceIn(0f, 1f)
-                        }
-                        val s = 0.714f + 0.286f * t
-                        scaleX = s
-                        scaleY = s
-                        alpha = 0.38f + 0.62f * t
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(labels[i % count], fontSize = 42.sp, color = Color.White)
+    Box(Modifier.width(width).height(itemH * 3), contentAlignment = Alignment.Center) {
+        LazyColumn(state = state, flingBehavior = fling, modifier = Modifier.width(width).height(itemH * 3)) {
+            items(count * 1000) { i ->
+                Box(
+                    Modifier
+                        .height(itemH)
+                        .width(width)
+                        .graphicsLayer {
+                            val info = state.layoutInfo
+                            val item = info.visibleItemsInfo.firstOrNull { it.index == i }
+                            val t = if (item == null) {
+                                0f
+                            } else {
+                                val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                                val d = abs(item.offset + item.size / 2f - mid) / item.size
+                                (1f - d).coerceIn(0f, 1f)
+                            }
+                            val s = 0.714f + 0.286f * t
+                            scaleX = s
+                            scaleY = s
+                            alpha = 0.34f + 0.66f * t
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(labels[i % count], fontSize = 42.sp, fontWeight = FontWeight.Bold, color = ui.onBg)
+                }
             }
+        }
+        if (label != null) {
+            Text(
+                label, color = ui.secondary, fontSize = 12.sp,
+                modifier = Modifier.offset(y = 30.dp)
+            )
         }
     }
 }

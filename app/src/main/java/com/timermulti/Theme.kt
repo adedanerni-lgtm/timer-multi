@@ -1,6 +1,7 @@
 package com.timermulti
 
 import android.content.Context
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,14 +20,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Satu set gaya tampilan. Semua warna aplikasi diambil dari sini, jadi menambah gaya baru
- * cukup dengan membuat satu UiTheme lagi dan memasukkannya ke ALL_THEMES.
+ * Satu set tampilan = bentuk (kapsul / lingkar) + warna (gelap / terang).
+ * Semua warna aplikasi diambil dari sini, jadi menambah gaya baru cukup dengan membuat
+ * palet atau bentuk baru.
  */
 @Immutable
 data class UiTheme(
     val id: Int,
-    val name: String,
-    val desc: String,
     val dark: Boolean,
     /** true: roda di dalam lingkaran bercincin; false: roda dengan sorotan kapsul. */
     val ring: Boolean,
@@ -46,6 +46,7 @@ data class UiTheme(
     val resetBorder: Color,
     val hiBg: Color,
     val hiBorder: Color,
+    val ringInner: Color,
     val bannerBg: Color,
     val bannerFg: Color,
     val chip: Color,
@@ -55,78 +56,112 @@ data class UiTheme(
     val accentBrush: Brush get() = Brush.horizontalGradient(listOf(accentA, accentB))
 }
 
-/** Gaya 1: gelap kaca (gambar pertama). */
-val ThemeDark = UiTheme(
+/** Palet gelap (dari gambar pertama). */
+val PaletteDark = UiTheme(
     id = 0,
-    name = "Gelap kaca",
-    desc = "Latar ungu gelap, sorotan kapsul di roda",
     dark = true,
     ring = false,
-    bgBase = Color(0xFF0D0A1B),
+    bgBase = Color(0xFF0F0E1E),
     bgGlow = Color(0xFF2E1B63),
     onBg = Color(0xFFFFFFFF),
     secondary = Color(0xFFA59CC0),
-    cardBg = Color(0xFF1A1530),
-    cardBorder = Color(0x24FFFFFF),
+    cardBg = Color(0xFF1F1D31),
+    cardBorder = Color(0x26FFFFFF),
     shadow = false,
-    accentA = Color(0xFF7B52F0),
-    accentB = Color(0xFFA66CFF),
-    segBg = Color(0xFF1A1530),
+    accentA = Color(0xFF8250EF),
+    accentB = Color(0xFF9B63F7),
+    segBg = Color(0xFF25213A),
     segBorder = Color(0x1FFFFFFF),
-    resetFg = Color(0xFFE8909F),
-    resetBg = Color(0xFF2A1D2E),
-    resetBorder = Color(0x59E8909F),
-    hiBg = Color(0x14FFFFFF),
-    hiBorder = Color(0x38FFFFFF),
+    resetFg = Color(0xFFE58FA3),
+    resetBg = Color(0xFF39294A),
+    resetBorder = Color(0x59E58FA3),
+    hiBg = Color(0xFF262535),
+    hiBorder = Color(0x3DFFFFFF),
+    ringInner = Color(0xFF1B1930),
     bannerBg = Color(0xFF2A1F5E),
     bannerFg = Color(0xFFCDB8FF),
-    chip = Color(0xFF2A2342),
+    chip = Color(0xFF2E2C41),
     dialogText = Color(0xFFD5CFE8)
 )
 
-/** Gaya 2: terang dengan cincin (gambar kedua). */
-val ThemeLight = UiTheme(
+/** Palet terang (dari gambar kedua). */
+val PaletteLight = UiTheme(
     id = 1,
-    name = "Terang lingkar",
-    desc = "Latar putih, roda di dalam cincin",
     dark = false,
     ring = true,
-    bgBase = Color(0xFFF5F6FB),
+    bgBase = Color(0xFFF8F9FD),
     bgGlow = null,
     onBg = Color(0xFF1C1B3D),
     secondary = Color(0xFF7C7B99),
     cardBg = Color(0xFFFFFFFF),
     cardBorder = Color(0xFFE4E1F5),
     shadow = true,
-    accentA = Color(0xFF5B6BEE),
-    accentB = Color(0xFF8A52E8),
-    segBg = Color(0xFFECEEF7),
+    accentA = Color(0xFF6065EF),
+    accentB = Color(0xFF7E57EA),
+    segBg = Color(0xFFECEFF6),
     segBorder = Color(0x00000000),
     resetFg = Color(0xFF5C5B7A),
     resetBg = Color(0xFFFFFFFF),
-    resetBorder = Color(0xFFCFCDE3),
-    hiBg = Color(0x00000000),
-    hiBorder = Color(0x00000000),
+    resetBorder = Color(0xFFCFD0DD),
+    hiBg = Color(0xFFECEFF6),
+    hiBorder = Color(0xFFD8DAEE),
+    ringInner = Color(0xFFF8F9FD),
     bannerBg = Color(0xFFE9E5FF),
     bannerFg = Color(0xFF5B3FD0),
     chip = Color(0xFFEEF0F8),
     dialogText = Color(0xFF4A4970)
 )
 
-val ALL_THEMES = listOf(ThemeDark, ThemeLight)
+const val LAYOUT_CAPSULE = 0
+const val LAYOUT_RING = 1
 
-fun themeById(id: Int): UiTheme = ALL_THEMES.firstOrNull { it.id == id } ?: ThemeDark
+const val MODE_DARK = 0
+const val MODE_LIGHT = 1
+const val MODE_SYSTEM = 2
 
-val LocalUi = staticCompositionLocalOf { ThemeDark }
+/** Menyusun tampilan dari bentuk dan mode warna yang dipilih. */
+fun buildTheme(layout: Int, dark: Boolean): UiTheme {
+    val base = if (dark) PaletteDark else PaletteLight
+    return base.copy(
+        id = layout * 2 + (if (dark) 0 else 1),
+        ring = layout == LAYOUT_RING
+    )
+}
+
+val LocalUi = staticCompositionLocalOf { PaletteDark }
 
 object UiPrefs {
-    fun get(ctx: Context): Int =
-        ctx.getSharedPreferences("timer_multi", Context.MODE_PRIVATE).getInt("ui_theme", 0)
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences("timer_multi", Context.MODE_PRIVATE)
 
-    fun set(ctx: Context, id: Int) {
-        ctx.getSharedPreferences("timer_multi", Context.MODE_PRIVATE).edit().putInt("ui_theme", id).apply()
+    // Pengaturan lama "ui_theme": 0 = gelap kapsul, 1 = terang lingkar. Dipakai sebagai nilai awal.
+    private fun legacy(ctx: Context): Int = prefs(ctx).getInt("ui_theme", 0)
+
+    fun layout(ctx: Context): Int =
+        prefs(ctx).getInt("ui_layout", if (legacy(ctx) == 1) LAYOUT_RING else LAYOUT_CAPSULE)
+
+    fun mode(ctx: Context): Int =
+        prefs(ctx).getInt("ui_mode", if (legacy(ctx) == 1) MODE_LIGHT else MODE_DARK)
+
+    fun setLayout(ctx: Context, v: Int) {
+        prefs(ctx).edit().putInt("ui_layout", v).apply()
+    }
+
+    fun setMode(ctx: Context, v: Int) {
+        prefs(ctx).edit().putInt("ui_mode", v).apply()
     }
 }
+
+fun systemIsDark(ctx: Context): Boolean =
+    (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+fun resolveDark(ctx: Context, mode: Int): Boolean = when (mode) {
+    MODE_DARK -> true
+    MODE_LIGHT -> false
+    else -> systemIsDark(ctx)
+}
+
+fun currentTheme(ctx: Context): UiTheme =
+    buildTheme(UiPrefs.layout(ctx), resolveDark(ctx, UiPrefs.mode(ctx)))
 
 fun schemeFor(ui: UiTheme): ColorScheme =
     if (ui.dark) {
@@ -157,7 +192,7 @@ fun schemeFor(ui: UiTheme): ColorScheme =
         )
     }
 
-/** Kartu: latar, garis tepi, dan bayangan lembut untuk gaya terang. */
+/** Kartu: latar, garis tepi, dan bayangan lembut untuk warna terang. */
 fun Modifier.card(ui: UiTheme, radius: Dp = 18.dp): Modifier {
     val shape = RoundedCornerShape(radius)
     return this

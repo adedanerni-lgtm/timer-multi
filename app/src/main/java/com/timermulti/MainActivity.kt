@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -117,7 +118,7 @@ sealed interface UpState {
     data class Error(val msg: String) : UpState
 }
 
-/** Warna status bar dan tombol navigasi mengikuti gaya (ikon gelap untuk gaya terang). */
+/** Warna status bar dan tombol navigasi mengikuti gaya (ikon gelap untuk warna terang). */
 fun applyBars(a: ComponentActivity, ui: UiTheme) {
     val style = if (ui.dark) {
         SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -130,7 +131,7 @@ fun applyBars(a: ComponentActivity, ui: UiTheme) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        applyBars(this, themeById(UiPrefs.get(this)))
+        applyBars(this, currentTheme(this))
         TimerStore.init(this)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -154,21 +155,37 @@ private fun pickedRingtone(data: Intent?): Uri? =
 @Composable
 fun App() {
     val ctx = LocalContext.current
-    var themeId by remember { mutableIntStateOf(UiPrefs.get(ctx)) }
-    val ui = themeById(themeId)
+    var layout by remember { mutableIntStateOf(UiPrefs.layout(ctx)) }
+    var colorMode by remember { mutableIntStateOf(UiPrefs.mode(ctx)) }
+    val sysDark = isSystemInDarkTheme()
+    val dark = when (colorMode) {
+        MODE_DARK -> true
+        MODE_LIGHT -> false
+        else -> sysDark
+    }
+    val ui = buildTheme(layout, dark)
     LaunchedEffect(ui.id) { (ctx as? ComponentActivity)?.let { applyBars(it, ui) } }
     MaterialTheme(colorScheme = schemeFor(ui)) {
         CompositionLocalProvider(LocalUi provides ui) {
-            AppBody(ui) { id ->
-                themeId = id
-                UiPrefs.set(ctx, id)
-            }
+            AppBody(
+                ui = ui,
+                uiLayout = layout,
+                uiMode = colorMode,
+                onLayout = { layout = it; UiPrefs.setLayout(ctx, it) },
+                onMode = { colorMode = it; UiPrefs.setMode(ctx, it) }
+            )
         }
     }
 }
 
 @Composable
-fun AppBody(ui: UiTheme, onTheme: (Int) -> Unit) {
+fun AppBody(
+    ui: UiTheme,
+    uiLayout: Int,
+    uiMode: Int,
+    onLayout: (Int) -> Unit,
+    onMode: (Int) -> Unit
+) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val timers by TimerStore.timers.collectAsState()
@@ -297,7 +314,7 @@ fun AppBody(ui: UiTheme, onTheme: (Int) -> Unit) {
                     drawRect(
                         Brush.radialGradient(
                             listOf(g.copy(alpha = 0.55f), Color.Transparent),
-                            center = Offset(size.width * 0.62f, size.height * 0.42f),
+                            center = Offset(size.width * 0.62f, size.height * 0.5f),
                             radius = size.maxDimension * 0.75f
                         )
                     )
@@ -475,7 +492,11 @@ fun AppBody(ui: UiTheme, onTheme: (Int) -> Unit) {
                         .size(66.dp)
                         .shadow(16.dp, CircleShape, clip = false, ambientColor = ui.accent, spotColor = ui.accent)
                         .clip(CircleShape)
-                        .background(ui.accentBrush)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(ui.accentB, ui.accentA)
+                            )
+                        )
                         .clickable { startNow() },
                     contentAlignment = Alignment.Center
                 ) { Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.size(36.dp)) }
@@ -555,17 +576,30 @@ fun AppBody(ui: UiTheme, onTheme: (Int) -> Unit) {
             title = { Text("Pengaturan") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Gaya tampilan", color = ui.secondary)
-                    ALL_THEMES.forEach { th ->
+                    Text("Bentuk tampilan", color = ui.secondary)
+                    listOf(
+                        LAYOUT_CAPSULE to ("Kapsul kaca" to "Roda dengan sorotan kapsul"),
+                        LAYOUT_RING to ("Lingkar" to "Roda di dalam cincin")
+                    ).forEach { (v, p) ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { onTheme(th.id) },
+                            Modifier.fillMaxWidth().clickable { onLayout(v) },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(selected = ui.id == th.id, onClick = { onTheme(th.id) })
+                            RadioButton(selected = uiLayout == v, onClick = { onLayout(v) })
                             Column(Modifier.padding(vertical = 4.dp)) {
-                                Text(th.name)
-                                Text(th.desc, color = ui.secondary, fontSize = 12.sp)
+                                Text(p.first)
+                                Text(p.second, color = ui.secondary, fontSize = 12.sp)
                             }
+                        }
+                    }
+                    Text("Warna", color = ui.secondary, modifier = Modifier.padding(top = 12.dp))
+                    listOf(MODE_DARK to "Gelap", MODE_LIGHT to "Terang", MODE_SYSTEM to "Ikuti pengaturan HP").forEach { (v, lbl) ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onMode(v) },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(selected = uiMode == v, onClick = { onMode(v) })
+                            Text(lbl)
                         }
                     }
 
@@ -755,7 +789,7 @@ fun ResetPill(ui: UiTheme, onClick: () -> Unit) {
     }
 }
 
-/** Gaya gelap: tiga roda dengan sorotan kapsul kaca di baris tengah. */
+/** Bentuk kapsul: tiga roda dengan sorotan kapsul di baris tengah (gelap maupun terang). */
 @Composable
 fun CapsulePicker(
     ui: UiTheme, mode: Int,
@@ -772,6 +806,18 @@ fun CapsulePicker(
                 .clip(capsule)
                 .background(ui.hiBg)
                 .border(1.dp, ui.hiBorder, capsule)
+                .drawBehind {
+                    // garis cahaya ungu tipis di tepi atas dan bawah sorotan
+                    val inset = 30.dp.toPx()
+                    val w = size.width
+                    val h = size.height
+                    val glow = Brush.horizontalGradient(
+                        listOf(Color.Transparent, ui.accentB.copy(alpha = if (ui.dark) 0.65f else 0.35f), Color.Transparent),
+                        startX = inset, endX = w - inset
+                    )
+                    drawRect(glow, topLeft = Offset(inset, 0f), size = androidx.compose.ui.geometry.Size(w - 2 * inset, 1.5.dp.toPx()))
+                    drawRect(glow, topLeft = Offset(inset, h - 1.5.dp.toPx()), size = androidx.compose.ui.geometry.Size(w - 2 * inset, 1.5.dp.toPx()))
+                }
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (mode == 0) {
@@ -789,7 +835,7 @@ fun CapsulePicker(
     }
 }
 
-/** Gaya terang: roda di dalam lingkaran bercincin gradasi, dengan label jam, menit, detik. */
+/** Bentuk lingkar: roda di dalam lingkaran bercincin gradasi, dengan label jam, menit, detik. */
 @Composable
 fun RingPicker(
     ui: UiTheme, mode: Int,
@@ -802,15 +848,27 @@ fun RingPicker(
                 .fillMaxWidth(0.8f)
                 .aspectRatio(1f)
                 .drawBehind {
-                    val stroke = 11.dp.toPx()
+                    val stroke = 8.dp.toPx()
                     val r = size.minDimension / 2f - stroke / 2f - 6.dp.toPx()
-                    drawCircle(color = ui.accentB.copy(alpha = 0.10f), radius = r + stroke * 1.3f)
+                    val c = Offset(size.width / 2f, size.height / 2f)
+                    // cahaya lembut di luar cincin
+                    drawCircle(color = ui.accentB.copy(alpha = if (ui.dark) 0.16f else 0.10f), radius = r + stroke * 1.4f)
+                    // cincin gradasi
                     drawCircle(
                         brush = Brush.sweepGradient(listOf(ui.accentA, ui.accentB, ui.accentA)),
                         radius = r,
                         style = Stroke(width = stroke)
                     )
-                    drawCircle(color = ui.cardBg, radius = r - stroke / 2f - 5.dp.toPx())
+                    // bagian dalam dengan tepi putih tipis
+                    drawCircle(color = ui.ringInner, radius = r - stroke / 2f - 3.dp.toPx())
+                    drawCircle(
+                        color = if (ui.dark) Color(0x14FFFFFF) else Color.White,
+                        radius = r - stroke / 2f - 3.dp.toPx(),
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+                    // penanda bulat kecil di bagian atas cincin
+                    drawCircle(color = Color.White, radius = stroke * 0.6f, center = Offset(c.x, c.y - r))
+                    drawCircle(color = ui.accentA, radius = stroke * 0.32f, center = Offset(c.x, c.y - r))
                 },
             contentAlignment = Alignment.Center
         ) {
